@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, ArrowRight, Trash2, X } from 'lucide-react';
+import { AlertTriangle, ArrowRight, ArrowUp, Trash2, X } from 'lucide-react';
 import { ExploreGallery } from './components/ExploreGallery';
 import { AppTab, Header } from './components/Header';
 import { HeroSplit } from './components/HeroSplit';
 import { ItineraryBuilder } from './components/ItineraryBuilder';
 import { ItineraryView } from './components/ItineraryView';
 import { PhotoLightbox } from './components/PhotoLightbox';
+import { QuickJumpModal } from './components/QuickJumpModal';
 import { SavedItineraries } from './components/SavedItineraries';
 import { SettingsView } from './components/SettingsView';
 import { SupportAgentDrawer } from './components/SupportAgentDrawer';
@@ -40,10 +41,29 @@ import {
   loadAppSettings,
   saveAppSettings,
 } from './utils/settings';
+import { QuickJumpTarget } from './utils/quickJump';
 import { SupportAction, SupportAppContext } from './utils/supportAgent';
 
 const STORAGE_KEY = 'terceira-roteiros-saved-v1';
 const CARTO_API_KEY = (import.meta.env.VITE_CARTO_API_KEY ?? '').trim();
+
+const TAB_TO_HASH: Record<AppTab, string> = {
+  home: '#inicio',
+  builder: '#criar',
+  itinerary: '#roteiro',
+  explore: '#locais',
+  saved: '#guardados',
+  settings: '#definicoes',
+};
+
+const HASH_TO_TAB: Record<string, AppTab> = {
+  '#inicio': 'home',
+  '#criar': 'builder',
+  '#roteiro': 'itinerary',
+  '#locais': 'explore',
+  '#guardados': 'saved',
+  '#definicoes': 'settings',
+};
 
 const DEFAULT_PREFERENCES: ItineraryPreferences = {
   days: 3,
@@ -97,6 +117,10 @@ export default function App() {
       if (params.get('autostart') === '1') {
         return 'builder';
       }
+      const fromHash = HASH_TO_TAB[window.location.hash.toLowerCase()];
+      if (fromHash) {
+        return fromHash;
+      }
     }
     return 'home';
   });
@@ -115,6 +139,9 @@ export default function App() {
     nonce: number;
   } | null>(null);
   const [planBBackups, setPlanBBackups] = useState<Record<number, ItineraryDay>>({});
+  const [quickAddDayNumber, setQuickAddDayNumber] = useState<number>(1);
+  const [quickJumpOpen, setQuickJumpOpen] = useState(false);
+  const [showScrollTop, setShowScrollTop] = useState(false);
 
   useEffect(() => {
     applyThemeToDocument(settings.theme);
@@ -130,13 +157,77 @@ export default function App() {
     }
   }, [savedItineraries]);
 
+  useEffect(() => {
+    if (typeof activeDayTab === 'number') {
+      setQuickAddDayNumber(activeDayTab);
+    }
+  }, [activeDayTab]);
+
+  useEffect(() => {
+    if (!itinerary) {
+      setQuickAddDayNumber(1);
+      return;
+    }
+    setQuickAddDayNumber((prev) =>
+      itinerary.days.some((d) => d.dayNumber === prev)
+        ? prev
+        : (itinerary.days[0]?.dayNumber ?? 1)
+    );
+  }, [itinerary]);
+
+  useEffect(() => {
+    const handleHashChange = () => {
+      const targetTab = HASH_TO_TAB[window.location.hash.toLowerCase()];
+      if (targetTab) {
+        setActiveTab(targetTab);
+        window.scrollTo({ top: 0, behavior: 'instant' });
+      }
+    };
+    window.addEventListener('hashchange', handleHashChange);
+    return () => window.removeEventListener('hashchange', handleHashChange);
+  }, []);
+
+  useEffect(() => {
+    const handleGlobalShortcut = (e: KeyboardEvent) => {
+      const isCmdOrCtrlK = (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k';
+      const target = e.target as HTMLElement | null;
+      const isEditingField =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
+
+      if (isCmdOrCtrlK) {
+        e.preventDefault();
+        setQuickJumpOpen((prev) => !prev);
+        return;
+      }
+      if (e.key === '/' && !isEditingField && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        setQuickJumpOpen(true);
+      }
+    };
+    window.addEventListener('keydown', handleGlobalShortcut);
+    return () => window.removeEventListener('keydown', handleGlobalShortcut);
+  }, []);
+
+  useEffect(() => {
+    const onScroll = () => {
+      setShowScrollTop(window.scrollY > 420);
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    onScroll();
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
   const isCurrentSaved = useMemo(
     () => (itinerary ? savedItineraries.some((item) => item.id === itinerary.id) : false),
     [savedItineraries, itinerary]
   );
 
   const activeDayNumberForQuickAdd =
-    typeof activeDayTab === 'number' ? activeDayTab : 1;
+    typeof activeDayTab === 'number' ? activeDayTab : quickAddDayNumber;
 
   const lightboxIncludedDay = useMemo(() => {
     if (!lightboxPlace || !itinerary) return null;
@@ -161,8 +252,16 @@ export default function App() {
     return stillPresent ? closedAddNotice : null;
   }, [closedAddNotice, itinerary]);
 
+  const syncUrlHash = (tab: AppTab) => {
+    const targetHash = TAB_TO_HASH[tab];
+    if (typeof window !== 'undefined' && window.location.hash !== targetHash) {
+      window.history.pushState(null, '', targetHash);
+    }
+  };
+
   const handleSelectTab = (tab: AppTab) => {
     setActiveTab(tab);
+    syncUrlHash(tab);
     window.scrollTo({ top: 0, behavior: 'instant' });
   };
 
@@ -173,14 +272,30 @@ export default function App() {
     setClosedAddNotice(null);
     setActiveDayTab('all');
     setActiveTab('itinerary');
+    syncUrlHash('itinerary');
     window.scrollTo({ top: 0, behavior: 'instant' });
   };
 
+  const clearPlanBBackupForDay = (dayNumber: number) => {
+    setPlanBBackups((prev) => {
+      if (!prev[dayNumber]) return prev;
+      const next = { ...prev };
+      delete next[dayNumber];
+      return next;
+    });
+  };
+
   const handleRemoveStop = (dayNumber: number, stopId: string) => {
+    clearPlanBBackupForDay(dayNumber);
     setItinerary((prev) => (prev ? removeStopFromItinerary(prev, dayNumber, stopId) : null));
   };
 
   const handleRemoveClosedStops = () => {
+    if (itinerary) {
+      for (const ref of getClosedStopsInItinerary(itinerary)) {
+        clearPlanBBackupForDay(ref.dayNumber);
+      }
+    }
     setItinerary((prev) => (prev ? removeClosedStopsFromItinerary(prev) : null));
     setClosedAddNotice(null);
   };
@@ -190,6 +305,7 @@ export default function App() {
     stopId: string,
     direction: 'up' | 'down'
   ) => {
+    clearPlanBBackupForDay(dayNumber);
     setItinerary((prev) =>
       prev ? moveStopWithinDay(prev, dayNumber, stopId, direction) : null
     );
@@ -200,6 +316,7 @@ export default function App() {
     stopId: string,
     newPlace: TerceiraPlace
   ) => {
+    clearPlanBBackupForDay(dayNumber);
     setItinerary((prev) =>
       prev ? swapStopPlace(prev, dayNumber, stopId, newPlace) : null
     );
@@ -210,6 +327,9 @@ export default function App() {
 
   const handleAddPlaceToDay = (place: TerceiraPlace, dayNumber: number) => {
     const targetDay = itinerary ? dayNumber : 1;
+    if (itinerary) {
+      clearPlanBBackupForDay(targetDay);
+    }
     setItinerary((prev) =>
       prev
         ? addPlaceToItineraryDay(prev, dayNumber, place)
@@ -245,6 +365,7 @@ export default function App() {
     setPreferences(saved.preferences);
     setActiveDayTab('all');
     setActiveTab('itinerary');
+    syncUrlHash('itinerary');
     window.scrollTo({ top: 0, behavior: 'instant' });
   };
 
@@ -260,6 +381,31 @@ export default function App() {
     setItinerary((prev) => (prev ? applyDayUpdateToItinerary(prev, updatedDay) : null));
   };
 
+  const handleApplyBatchPlanB = (
+    updatedDays: ItineraryDay[],
+    backups: Record<number, ItineraryDay>
+  ) => {
+    if (!itinerary || updatedDays.length === 0) return;
+    setPlanBBackups((prev) => {
+      const merged = { ...prev };
+      for (const [dayNumStr, origDay] of Object.entries(backups)) {
+        const dayNum = Number(dayNumStr);
+        if (!merged[dayNum]) {
+          merged[dayNum] = origDay;
+        }
+      }
+      return merged;
+    });
+    setItinerary((prev) => {
+      if (!prev) return null;
+      let rolling = prev;
+      for (const dayUpdate of updatedDays) {
+        rolling = applyDayUpdateToItinerary(rolling, dayUpdate);
+      }
+      return rolling;
+    });
+  };
+
   const handleRestoreDayFromPlanB = (dayNumber: number) => {
     const originalDay = planBBackups[dayNumber];
     if (!originalDay) return;
@@ -271,28 +417,78 @@ export default function App() {
     });
   };
 
+  const handleRestoreAllPlanB = () => {
+    const entries = Object.values(planBBackups);
+    if (entries.length === 0) return;
+    setItinerary((prev) => {
+      if (!prev) return null;
+      let rolling = prev;
+      for (const origDay of entries) {
+        rolling = applyDayUpdateToItinerary(rolling, origDay);
+      }
+      return rolling;
+    });
+    setPlanBBackups({});
+  };
+
   const handleDeleteSavedItinerary = (id: string) => {
     setSavedItineraries((prev) => prev.filter((item) => item.id !== id));
+  };
+
+  const handleQuickJumpTarget = (target: QuickJumpTarget) => {
+    if (target.kind === 'tab') {
+      handleSelectTab(target.tab);
+      return;
+    }
+    if (target.kind === 'explore_map') {
+      setExploreViewMode('map');
+      handleSelectTab('explore');
+      return;
+    }
+    if (target.kind === 'itinerary_map') {
+      handleSelectTab('itinerary');
+      window.setTimeout(() => {
+        document
+          .getElementById('mapa-roteiro')
+          ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 60);
+      return;
+    }
+    if (target.kind === 'itinerary_day') {
+      setActiveDayTab(target.dayNumber);
+      handleSelectTab('itinerary');
+      return;
+    }
+    if (target.kind === 'itinerary_stop') {
+      setActiveDayTab(target.dayNumber);
+      setActiveTab('itinerary');
+      syncUrlHash('itinerary');
+      window.setTimeout(() => {
+        const el = document.querySelector(`[data-testid="stop-card-${target.placeId}"]`);
+        el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }, 80);
+      return;
+    }
+    if (target.kind === 'place_photo') {
+      setLightboxPlace(target.place);
+    }
   };
 
   const handleExecuteSupportAction = (action: SupportAction) => {
     if (action.actionType === 'tab') {
       const targetTab = action.target as AppTab;
-      setActiveTab(targetTab);
-      window.scrollTo({ top: 0, behavior: 'instant' });
+      handleSelectTab(targetTab);
       return;
     }
     if (action.actionType === 'explore_type') {
       setExplorePlaceType(action.target as PlaceType | 'all');
       setExploreViewMode('grid');
-      setActiveTab('explore');
-      window.scrollTo({ top: 0, behavior: 'instant' });
+      handleSelectTab('explore');
       return;
     }
     if (action.actionType === 'explore_map') {
       setExploreViewMode('map');
-      setActiveTab('explore');
-      window.scrollTo({ top: 0, behavior: 'instant' });
+      handleSelectTab('explore');
     }
   };
 
@@ -320,6 +516,7 @@ export default function App() {
         itineraryDaysCount={itinerary ? itinerary.days.length : null}
         language={settings.language}
         onSelectTab={handleSelectTab}
+        onOpenQuickJump={() => setQuickJumpOpen(true)}
       />
 
       <main className="flex-1">
@@ -428,7 +625,9 @@ export default function App() {
               onDismissClosedAddNotice={() => setClosedAddNotice(null)}
               onRemoveClosedStops={handleRemoveClosedStops}
               onApplyDayPlanB={handleApplyDayPlanB}
+              onApplyBatchPlanB={handleApplyBatchPlanB}
               onRestoreDayFromPlanB={handleRestoreDayFromPlanB}
+              onRestoreAllPlanB={handleRestoreAllPlanB}
               onSelectDayTab={setActiveDayTab}
               onInspectPhoto={setLightboxPlace}
               onRemoveStop={handleRemoveStop}
@@ -457,6 +656,8 @@ export default function App() {
               viewMode={exploreViewMode}
               onSelectPlaceType={setExplorePlaceType}
               onChangeViewMode={setExploreViewMode}
+              onChangeTargetDay={setQuickAddDayNumber}
+              onBackToItinerary={() => handleSelectTab('itinerary')}
               onInspectPhoto={setLightboxPlace}
               onAddPlaceToDay={handleAddPlaceToDay}
             />
@@ -537,11 +738,34 @@ export default function App() {
         allPlaces={TERCEIRA_PLACES}
         includedDayNumber={lightboxIncludedDay}
         activeDayNumber={activeDayNumberForQuickAdd}
+        totalDays={itinerary ? itinerary.days.length : 1}
         hasActiveItinerary={itinerary !== null}
         language={settings.language}
         onClose={() => setLightboxPlace(null)}
         onSelectPlace={setLightboxPlace}
+        onChangeTargetDay={setQuickAddDayNumber}
         onAddPlaceToDay={handleAddPlaceToDay}
+      />
+
+      {showScrollTop && (
+        <button
+          type="button"
+          data-testid="scroll-to-top-btn"
+          onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+          aria-label={settings.language === 'en' ? 'Back to top' : 'Voltar ao topo'}
+          className="fixed bottom-5 left-4 sm:bottom-6 sm:left-6 z-30 inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-full bg-white/95 dark:bg-slate-900/95 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 shadow-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer print:hidden"
+        >
+          <ArrowUp className="w-3.5 h-3.5 text-blue-700 dark:text-blue-400" aria-hidden="true" />
+          <span>{settings.language === 'en' ? 'Top' : 'Topo'}</span>
+        </button>
+      )}
+
+      <QuickJumpModal
+        open={quickJumpOpen}
+        itinerary={itinerary}
+        language={settings.language}
+        onClose={() => setQuickJumpOpen(false)}
+        onSelectTarget={handleQuickJumpTarget}
       />
 
       <SupportAgentDrawer

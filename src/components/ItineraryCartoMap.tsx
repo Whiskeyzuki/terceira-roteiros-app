@@ -37,6 +37,7 @@ import {
   CARTO_ATTRIBUTION,
   CARTO_BASEMAP_STYLES,
   CartoBasemapStyle,
+  computePopupPanOffset,
   fetchCartoOsrmRoute,
   findNearbyTerceiraAttractions,
   formatDistanceKm,
@@ -175,6 +176,8 @@ export function ItineraryCartoMap({
   const popupRef = useRef<L.Popup | null>(null);
   const popupContainerRef = useRef<HTMLDivElement | null>(null);
   const suppressNextPopupCloseRef = useRef(false);
+  const pendingFocusRef = useRef<FocusedStopRequest | null>(null);
+  const suppressAutoFitRef = useRef(false);
 
   if (!popupContainerRef.current && typeof document !== 'undefined') {
     popupContainerRef.current = document.createElement('div');
@@ -223,6 +226,12 @@ export function ItineraryCartoMap({
       setMapScope(activeDayTab);
     }
   }, [activeDayTab, days.length]);
+
+  useEffect(() => {
+    if (typeof mapScope === 'number' && !days.some((d) => d.dayNumber === mapScope)) {
+      setMapScope(days[0]?.dayNumber ?? 1);
+    }
+  }, [days, mapScope]);
 
   const isOverviewMode = mapScope === 'overview' && days.length > 1;
   const activeDay =
@@ -320,12 +329,11 @@ export function ItineraryCartoMap({
     const markersLayer = L.layerGroup().addTo(map);
 
     const popup = L.popup({
-      maxWidth: 280,
-      minWidth: 250,
+      maxWidth: 268,
+      minWidth: 210,
       offset: [0, -6],
       className: 'terceira-carto-popup',
-      autoPanPaddingTopLeft: L.point(28, 36),
-      autoPanPaddingBottomRight: L.point(28, 28),
+      autoPan: false,
     });
     if (popupContainerRef.current) {
       popup.setContent(popupContainerRef.current);
@@ -345,7 +353,22 @@ export function ItineraryCartoMap({
     markersLayerRef.current = markersLayer;
     popupRef.current = popup;
 
+    const rafId = window.requestAnimationFrame(() => {
+      map.invalidateSize();
+    });
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(() => {
+        window.requestAnimationFrame(() => {
+          mapInstanceRef.current?.invalidateSize();
+        });
+      });
+      resizeObserver.observe(container);
+    }
+
     return () => {
+      window.cancelAnimationFrame(rafId);
+      resizeObserver?.disconnect();
       map.remove();
       mapInstanceRef.current = null;
       tileLayerRef.current = null;
@@ -408,7 +431,10 @@ export function ItineraryCartoMap({
       };
 
       void loadAllDays();
-      fitBoundsToStops();
+      if (!suppressAutoFitRef.current && !pendingFocusRef.current) {
+        fitBoundsToStops();
+      }
+      suppressAutoFitRef.current = false;
 
       return () => controller.abort();
     }
@@ -416,7 +442,10 @@ export function ItineraryCartoMap({
     if (scopeStopsFlat.length < 2) {
       setRouteSummary(null);
       setRouteLoading(false);
-      fitBoundsToStops();
+      if (!suppressAutoFitRef.current && !pendingFocusRef.current) {
+        fitBoundsToStops();
+      }
+      suppressAutoFitRef.current = false;
       return () => controller.abort();
     }
 
@@ -431,13 +460,21 @@ export function ItineraryCartoMap({
         if (controller.signal.aborted) return;
         setRouteLoading(false);
         setRouteSummary(summary ?? buildFallbackRouteSummary(stopInputs, travelMode));
-        fitBoundsToStops();
+        const skipFit = suppressAutoFitRef.current || Boolean(pendingFocusRef.current);
+        suppressAutoFitRef.current = false;
+        if (!skipFit) {
+          fitBoundsToStops();
+        }
       })
       .catch(() => {
         if (controller.signal.aborted) return;
         setRouteLoading(false);
         setRouteSummary(buildFallbackRouteSummary(stopInputs, travelMode));
-        fitBoundsToStops();
+        const skipFit = suppressAutoFitRef.current || Boolean(pendingFocusRef.current);
+        suppressAutoFitRef.current = false;
+        if (!skipFit) {
+          fitBoundsToStops();
+        }
       });
 
     return () => controller.abort();
@@ -617,20 +654,36 @@ export function ItineraryCartoMap({
     }
     popup.setLatLng([loc.lat, loc.lng]).openOn(map);
 
-    const frame = window.requestAnimationFrame(() => {
-      if (!mapInstanceRef.current || !popupRef.current) return;
-      popupRef.current.update();
-      const mapSize = mapInstanceRef.current.getSize();
-      if (mapSize.y > 390 && mapSize.x > 340) {
-        mapInstanceRef.current.panInside([loc.lat, loc.lng], {
-          paddingTopLeft: L.point(160, 365),
-          paddingBottomRight: L.point(160, 48),
-          animate: true,
-        });
+    const adjustPopupBounds = () => {
+      const m = mapInstanceRef.current;
+      const p = popupRef.current;
+      if (!m || !p || !m.hasLayer(p)) return;
+      p.update();
+      const popupEl = p.getElement();
+      const mapEl = m.getContainer();
+      if (!popupEl || !mapEl) return;
+      const { dx, dy } = computePopupPanOffset(
+        popupEl.getBoundingClientRect(),
+        mapEl.getBoundingClientRect(),
+        14
+      );
+      if (dx !== 0 || dy !== 0) {
+        m.panBy([dx, dy], { animate: false });
       }
-    });
+    };
 
-    return () => window.cancelAnimationFrame(frame);
+    let frame2 = 0;
+    const frame1 = window.requestAnimationFrame(() => {
+      adjustPopupBounds();
+      frame2 = window.requestAnimationFrame(adjustPopupBounds);
+    });
+    const timer = window.setTimeout(adjustPopupBounds, 90);
+
+    return () => {
+      window.cancelAnimationFrame(frame1);
+      if (frame2) window.cancelAnimationFrame(frame2);
+      window.clearTimeout(timer);
+    };
   }, [selectedInfo, nearbyResults, language]);
 
   const focusStopById = useCallback(
@@ -652,14 +705,22 @@ export function ItineraryCartoMap({
 
   useEffect(() => {
     if (!focusedStopRequest) return;
-    setMapScope(focusedStopRequest.dayNumber);
+    pendingFocusRef.current = focusedStopRequest;
+    suppressAutoFitRef.current = true;
+    if (mapScope !== focusedStopRequest.dayNumber) {
+      setMapScope(focusedStopRequest.dayNumber);
+    } else if (focusStopById(focusedStopRequest.placeId)) {
+      pendingFocusRef.current = null;
+    }
+  }, [focusedStopRequest]);
 
-    const timer = window.setTimeout(() => {
-      focusStopById(focusedStopRequest.placeId);
-    }, 120);
-
-    return () => window.clearTimeout(timer);
-  }, [focusedStopRequest, focusStopById]);
+  useEffect(() => {
+    const pending = pendingFocusRef.current;
+    if (!pending || mapScope !== pending.dayNumber) return;
+    if (focusStopById(pending.placeId)) {
+      pendingFocusRef.current = null;
+    }
+  }, [scopeStopsFlat, mapScope, focusStopById]);
 
   const handleSearchNearby = useCallback(
     (
@@ -757,7 +818,7 @@ export function ItineraryCartoMap({
     <div
       id="mapa-roteiro"
       data-testid="itinerary-carto-map-section"
-      className="scroll-mt-20 mt-6 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 sm:p-6 print:hidden"
+      className="scroll-mt-20 mt-6 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-6 print:hidden"
     >
       {/* Top Bar: Title + Day Switcher + External Navigation */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-3.5 border-b border-slate-200 dark:border-slate-800">
@@ -1067,7 +1128,7 @@ export function ItineraryCartoMap({
 
       {/* Main CARTO Map + Nearby Tourist Attractions */}
       <div className="mt-4 grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        <div className="lg:col-span-8 h-[410px] sm:h-[480px] w-full rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-800 relative">
+        <div className="lg:col-span-8 h-[430px] sm:h-[500px] w-full rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-800 relative">
           <div
             ref={mapContainerRef}
             data-testid="carto-itinerary-canvas"
@@ -1295,8 +1356,8 @@ export function ItineraryCartoMap({
         selectedInfo &&
         createPortal(
           selectedInfo.kind === 'stop' && localizedPopupStopPlace ? (
-            <div className="w-[248px] p-0.5 text-slate-900 dark:text-slate-100">
-              <div className="h-24 w-full rounded-lg overflow-hidden bg-slate-100 dark:bg-slate-800 relative mb-2">
+            <div className="w-[224px] sm:w-[248px] p-0.5 text-slate-900 dark:text-slate-100">
+              <div className="h-16 sm:h-24 w-full rounded-lg overflow-hidden bg-slate-100 dark:bg-slate-800 relative mb-1.5 sm:mb-2">
                 <PlaceImage
                   src={localizedPopupStopPlace.image}
                   alt={localizedPopupStopPlace.imageAlt}
@@ -1304,7 +1365,7 @@ export function ItineraryCartoMap({
                   language={language}
                   className="w-full h-full object-cover"
                 />
-                <span className="absolute bottom-1.5 left-1.5 px-2 py-0.5 rounded bg-slate-950/80 text-white text-[10px] font-mono">
+                <span className="absolute bottom-1 left-1 sm:bottom-1.5 sm:left-1.5 px-1.5 sm:px-2 py-0.5 rounded bg-slate-950/80 text-white text-[10px] font-mono">
                   {formatCurrencyEur(localizedPopupStopPlace.estimatedCostEur, language)} ·{' '}
                   {localizedPopupStopPlace.durationHours} h
                 </span>
@@ -1320,11 +1381,11 @@ export function ItineraryCartoMap({
                 )}
               </p>
 
-              <h4 className="font-display font-bold text-sm leading-snug text-slate-900 dark:text-slate-50 mt-0.5">
+              <h4 className="font-display font-bold text-[13px] sm:text-sm leading-snug text-slate-900 dark:text-slate-50 mt-0.5">
                 {localizedPopupStopPlace.name}
               </h4>
 
-              <p className="mt-1 text-[11px] text-slate-600 dark:text-slate-300 inline-flex items-center gap-1">
+              <p className="mt-0.5 sm:mt-1 text-[11px] text-slate-600 dark:text-slate-300 inline-flex items-center gap-1 leading-snug">
                 <Accessibility
                   className="w-3 h-3 text-blue-700 dark:text-blue-400 shrink-0"
                   aria-hidden="true"
@@ -1341,7 +1402,7 @@ export function ItineraryCartoMap({
                 </span>
               </p>
 
-              <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+              <div className="mt-1.5 sm:mt-2.5 flex flex-wrap items-center gap-1 sm:gap-1.5">
                 <button
                   type="button"
                   onClick={() => onInspectPhoto(selectedInfo.item.place)}
@@ -1388,7 +1449,7 @@ export function ItineraryCartoMap({
               </div>
 
               {scopeStopsFlat.length > 1 && selectedStopIndex >= 0 && (
-                <div className="mt-2.5 pt-2 border-t border-slate-100 dark:border-slate-700 flex items-center justify-between text-[11px]">
+                <div className="mt-1.5 pt-1.5 sm:mt-2.5 sm:pt-2 border-t border-slate-100 dark:border-slate-700 flex items-center justify-between text-[11px]">
                   <button
                     type="button"
                     disabled={selectedStopIndex === 0}
@@ -1420,9 +1481,9 @@ export function ItineraryCartoMap({
               )}
             </div>
           ) : selectedInfo.kind === 'nearby' ? (
-            <div className="w-[242px] p-0.5 text-slate-900 dark:text-slate-100">
+            <div className="w-[220px] sm:w-[242px] p-0.5 text-slate-900 dark:text-slate-100">
               {selectedInfo.nearby.terceiraPlace && (
-                <div className="h-22 w-full rounded-lg overflow-hidden bg-slate-100 dark:bg-slate-800 mb-2">
+                <div className="h-16 sm:h-22 w-full rounded-lg overflow-hidden bg-slate-100 dark:bg-slate-800 mb-1.5 sm:mb-2">
                   <PlaceImage
                     src={selectedInfo.nearby.terceiraPlace.image}
                     alt={selectedInfo.nearby.terceiraPlace.imageAlt}

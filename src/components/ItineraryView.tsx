@@ -1,19 +1,27 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Accessibility,
   AlertTriangle,
   ArrowDown,
+  ArrowLeft,
+  ArrowRight,
   ArrowUp,
   Bookmark,
   Check,
+  ChevronDown,
+  ChevronUp,
   Clock,
+  CloudRain,
+  CloudSun,
   Euro,
   Map,
   MapPin,
   Maximize2,
+  Mountain,
   Plus,
   Printer,
   RefreshCw,
+  ShoppingBag,
   SlidersHorizontal,
   Trash2,
   X,
@@ -40,17 +48,25 @@ import {
   getAvailablePlacesForItinerary,
   getClosedStopsInItinerary,
   getPlaceCompatibility,
+  getPlaceRainSuitability,
   sortPlacesByProximityToDay,
 } from '../utils/itineraryEngine';
 import { AppLanguage, AppTheme } from '../utils/settings';
 import {
   addDaysToIsoDate,
+  createSimulatedRainyDayForecast,
   fetchTerceiraWeatherClient,
+  formatShortForecastDate,
   getTodayAzoresIsoDate,
   TerceiraWeatherPayload,
 } from '../utils/weather';
+import { DayNearbyGoogleMapsPanel } from './DayNearbyGoogleMapsPanel';
 import { FocusedStopRequest, ItineraryCartoMap } from './ItineraryCartoMap';
-import { DayWeatherControlRow, ItineraryWeatherBar } from './ItineraryWeatherPanel';
+import {
+  DayWeatherControlRow,
+  DayWeatherDetailPanel,
+  ItineraryWeatherBar,
+} from './ItineraryWeatherPanel';
 import { PlaceImage } from './PlaceImage';
 
 interface ClosedAddNotice {
@@ -73,7 +89,12 @@ interface ItineraryViewProps {
   onDismissClosedAddNotice?: () => void;
   onRemoveClosedStops?: () => void;
   onApplyDayPlanB?: (dayNumber: number, updatedDay: ItineraryDay) => void;
+  onApplyBatchPlanB?: (
+    updatedDays: ItineraryDay[],
+    backups: Record<number, ItineraryDay>
+  ) => void;
   onRestoreDayFromPlanB?: (dayNumber: number) => void;
+  onRestoreAllPlanB?: () => void;
   onSelectDayTab: (tab: number | 'all') => void;
   onInspectPhoto: (place: TerceiraPlace) => void;
   onRemoveStop: (dayNumber: number, stopId: string) => void;
@@ -100,7 +121,9 @@ export function ItineraryView({
   onDismissClosedAddNotice,
   onRemoveClosedStops,
   onApplyDayPlanB,
+  onApplyBatchPlanB,
   onRestoreDayFromPlanB,
+  onRestoreAllPlanB,
   onSelectDayTab,
   onInspectPhoto,
   onRemoveStop,
@@ -120,28 +143,61 @@ export function ItineraryView({
   const [weatherError, setWeatherError] = useState(false);
   const [simulatedRain, setSimulatedRain] = useState(false);
   const [openPlanBDay, setOpenPlanBDay] = useState<number | null>(null);
+  const [expandedDays, setExpandedDays] = useState<Record<number, boolean>>({ 1: true });
+  const [dayInnerTab, setDayInnerTab] = useState<Record<number, 'stops' | 'weather' | 'nearby'>>({});
+  const weatherSeqRef = useRef(0);
 
   const loadWeather = useCallback(async (forceRefresh = false, signal?: AbortSignal) => {
+    const reqId = ++weatherSeqRef.current;
     setWeatherLoading(true);
     setWeatherError(false);
     try {
       const payload = await fetchTerceiraWeatherClient(forceRefresh, signal);
+      if (reqId !== weatherSeqRef.current || signal?.aborted) return;
       setWeather(payload);
     } catch (err) {
-      if ((err as Error)?.name === 'AbortError') return;
+      if (reqId !== weatherSeqRef.current || signal?.aborted || (err as Error)?.name === 'AbortError') {
+        return;
+      }
       setWeatherError(true);
     } finally {
-      setWeatherLoading(false);
+      if (reqId === weatherSeqRef.current && !signal?.aborted) {
+        setWeatherLoading(false);
+      }
     }
   }, []);
 
   useEffect(() => {
     setOpenPlanBDay(null);
+    setExpandedDays({ 1: true });
+    setDayInnerTab({});
+    setSwappingStopId(null);
+    setAddingDayNumber(null);
+    setSimulatedRain(false);
+    setFocusedStopRequest(null);
     if (!itinerary) return;
     const controller = new AbortController();
     void loadWeather(false, controller.signal);
     return () => controller.abort();
   }, [itinerary?.id, loadWeather]);
+
+  useEffect(() => {
+    if (typeof activeDayTab === 'number') {
+      setExpandedDays((prev) => ({ ...prev, [activeDayTab]: true }));
+    }
+  }, [activeDayTab]);
+
+  const toggleDayExpanded = (dayNumber: number) => {
+    setExpandedDays((prev) => ({ ...prev, [dayNumber]: !prev[dayNumber] }));
+  };
+
+  const setInnerTabForDay = (
+    dayNumber: number,
+    tab: 'stops' | 'weather' | 'nearby'
+  ) => {
+    setExpandedDays((prev) => ({ ...prev, [dayNumber]: true }));
+    setDayInnerTab((prev) => ({ ...prev, [dayNumber]: tab }));
+  };
 
   const copy = UI_TEXT[language].itinerary;
   const formatEurAmount = (n: number) => (language === 'en' ? `€${n}` : `${n} €`);
@@ -156,6 +212,8 @@ export function ItineraryView({
     if (activeDayTab !== 'all' && activeDayTab !== dayNumber) {
       onSelectDayTab(dayNumber);
     }
+    setExpandedDays((prev) => ({ ...prev, [dayNumber]: true }));
+    setDayInnerTab((prev) => ({ ...prev, [dayNumber]: 'stops' }));
     window.requestAnimationFrame(() => {
       const cardEl = document.querySelector(`[data-testid="stop-card-${placeId}"]`);
       cardEl?.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -309,7 +367,7 @@ export function ItineraryView({
       )}
 
       {/* Itinerary Header & Cost Summary */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 sm:p-8">
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-8">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6 pb-6 border-b border-slate-200 dark:border-slate-800">
           <div>
             <p className="text-xs font-medium text-blue-700 dark:text-blue-400 mb-1">
@@ -512,54 +570,132 @@ export function ItineraryView({
         )}
 
         <ItineraryWeatherBar
+          itinerary={itinerary}
           weather={weather}
           loading={weatherLoading}
           error={weatherError}
           simulatedRain={simulatedRain}
+          planBBackups={planBBackups}
           language={language}
           onRefresh={() => void loadWeather(true)}
           onToggleSimulateRain={() => setSimulatedRain((prev) => !prev)}
+          onApplyBatchPlanB={(updatedDays, backups) => {
+            onApplyBatchPlanB?.(updatedDays, backups);
+            setOpenPlanBDay(null);
+          }}
+          onRestoreAllPlanB={() => {
+            onRestoreAllPlanB?.();
+            setOpenPlanBDay(null);
+          }}
         />
 
-        {/* Smooth Day Navigation Tabs */}
-        <div
-          role="tablist"
-          aria-label={language === 'en' ? 'Filter itinerary by day' : 'Filtrar roteiro por dia'}
-          className="mt-6 flex items-center gap-1.5 overflow-x-auto pb-1 print:hidden"
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeDayTab === 'all'}
-            onClick={() => onSelectDayTab('all')}
-            className={`px-3.5 py-2 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              activeDayTab === 'all'
-                ? 'bg-slate-900 dark:bg-blue-600 text-white'
-                : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200 dark:hover:bg-slate-700'
-            }`}
+        {/* Smooth Day Navigation Tabs & Quick Jump */}
+        <div className="mt-6 flex flex-wrap items-center justify-between gap-3 print:hidden">
+          <div
+            role="tablist"
+            aria-label={language === 'en' ? 'Filter itinerary by day' : 'Filtrar roteiro por dia'}
+            className="flex items-center gap-1.5 overflow-x-auto pb-1"
           >
-            {copy.allDaysTab(itinerary.days.length)}
-          </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeDayTab === 'all'}
+              onClick={() => onSelectDayTab('all')}
+              className={`px-3.5 py-2 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                activeDayTab === 'all'
+                  ? 'bg-slate-900 dark:bg-blue-600 text-white'
+                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200 dark:hover:bg-slate-700'
+              }`}
+            >
+              {copy.allDaysTab(itinerary.days.length)}
+            </button>
 
-          {itinerary.days.map((day) => {
-            const active = activeDayTab === day.dayNumber;
-            return (
+            {itinerary.days.map((day) => {
+              const active = activeDayTab === day.dayNumber;
+              return (
+                <button
+                  key={day.dayNumber}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => onSelectDayTab(day.dayNumber)}
+                  className={`px-3.5 py-2 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    active
+                      ? 'bg-blue-700 dark:bg-blue-600 text-white'
+                      : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200 dark:hover:bg-slate-700'
+                  }`}
+                >
+                  {copy.dayTab(day.dayNumber, day.stops.length)}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {typeof activeDayTab === 'number' && itinerary.days.length > 1 && (
+              <div className="inline-flex items-center gap-1">
+                <button
+                  type="button"
+                  data-testid="itinerary-prev-day-btn"
+                  disabled={activeDayTab <= 1}
+                  onClick={() => onSelectDayTab(Math.max(1, activeDayTab - 1))}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{language === 'en' ? 'Prev day' : 'Dia anterior'}</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="itinerary-next-day-btn"
+                  disabled={activeDayTab >= itinerary.days.length}
+                  onClick={() =>
+                    onSelectDayTab(Math.min(itinerary.days.length, activeDayTab + 1))
+                  }
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  <span>{language === 'en' ? 'Next day' : 'Dia seguinte'}</span>
+                  <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            )}
+
+            <button
+              type="button"
+              data-testid="itinerary-jump-map-btn"
+              onClick={() =>
+                document
+                  .getElementById('mapa-roteiro')
+                  ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+              }
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-blue-700 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/60 hover:bg-blue-100 dark:hover:bg-blue-950/90 border border-blue-200 dark:border-blue-800 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <MapPin className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>{language === 'en' ? 'View map' : 'Ver mapa'}</span>
+            </button>
+
+            {activeDayTab === 'all' && visibleDays.length > 1 && (
               <button
-                key={day.dayNumber}
                 type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => onSelectDayTab(day.dayNumber)}
-                className={`px-3.5 py-2 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  active
-                    ? 'bg-blue-700 dark:bg-blue-600 text-white'
-                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200 dark:hover:bg-slate-700'
-                }`}
+                onClick={() => {
+                  const allOpen = visibleDays.every((d) => Boolean(expandedDays[d.dayNumber]));
+                  const nextState: Record<number, boolean> = {};
+                  for (const d of visibleDays) {
+                    nextState[d.dayNumber] = !allOpen;
+                  }
+                  setExpandedDays(nextState);
+                }}
+                className="px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
               >
-                {copy.dayTab(day.dayNumber, day.stops.length)}
+                {visibleDays.every((d) => Boolean(expandedDays[d.dayNumber]))
+                  ? language === 'en'
+                    ? 'Collapse all days'
+                    : 'Recolher todos os dias'
+                  : language === 'en'
+                    ? 'Expand all days'
+                    : 'Abrir todos os dias'}
               </button>
-            );
-          })}
+            )}
+          </div>
         </div>
       </div>
 
@@ -577,8 +713,8 @@ export function ItineraryView({
         onAddPlaceToDay={onAddPlaceToDay}
       />
 
-      {/* Day Cards Timeline with smooth CSS entrance transition */}
-      <div key={String(activeDayTab)} className="mt-8 space-y-10 animate-panel-enter">
+      {/* Expandable Day Accordions Timeline */}
+      <div key={String(activeDayTab)} className="mt-8 space-y-5 animate-panel-enter">
         {visibleDays.map((day) => {
           const dayLabel = formatDayTitle(day.dayNumber, day.primaryZone, language);
           const targetDateIso = addDaysToIsoDate(
@@ -586,54 +722,256 @@ export function ItineraryView({
             day.dayNumber - 1
           );
           const dayForecast = weather?.daily.find((d) => d.date === targetDateIso);
+          const effectiveDayForecast = simulatedRain
+            ? createSimulatedRainyDayForecast(dayForecast, targetDateIso)
+            : dayForecast;
+          const isExpanded =
+            typeof activeDayTab === 'number' ? true : Boolean(expandedDays[day.dayNumber]);
+          const currentInnerTab = dayInnerTab[day.dayNumber] ?? 'stops';
+          const shortDate = formatShortForecastDate(targetDateIso, language);
           const stopsText =
             language === 'en'
               ? `${day.stops.length} ${day.stops.length === 1 ? 'stop' : 'stops'}`
               : `${day.stops.length} ${day.stops.length === 1 ? 'paragem' : 'paragens'}`;
+          const isEn = language === 'en';
+
           return (
-            <div key={day.dayNumber} data-testid={`itinerary-day-${day.dayNumber}`}>
-              {/* Day Header */}
-              <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-2 pb-4 border-b border-slate-200 dark:border-slate-800">
-                <h3 className="font-display text-xl sm:text-2xl font-bold text-slate-900 dark:text-slate-50">
-                  {dayLabel}
-                </h3>
-                <p className="text-xs font-mono text-slate-600 dark:text-slate-400 tabular-nums">
-                  {stopsText} · ~{day.estimatedHours} h · {formatEurAmount(day.estimatedDayCostEur)}
-                  {day.stops.length >= 2 && typeof day.estimatedTravelKm === 'number' && (
-                    <> · {copy.kmBetweenStops(formatDecimalKm(day.estimatedTravelKm, language))}</>
-                  )}
-                </p>
+            <div
+              key={day.dayNumber}
+              data-testid={`itinerary-day-${day.dayNumber}`}
+              className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden"
+            >
+              {/* Collapsible Day Accordion Header */}
+              <div className="px-5 py-4 sm:px-6 sm:py-5 flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-slate-50/70 dark:bg-slate-900/90 border-b border-slate-200/80 dark:border-slate-800">
+                <button
+                  type="button"
+                  data-testid={`toggle-day-${day.dayNumber}`}
+                  aria-expanded={isExpanded}
+                  onClick={() => toggleDayExpanded(day.dayNumber)}
+                  className="flex-1 flex items-start sm:items-center justify-between gap-4 text-left cursor-pointer group"
+                >
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                      <h3 className="font-display text-lg sm:text-xl font-bold text-slate-900 dark:text-slate-50 group-hover:text-blue-700 dark:group-hover:text-blue-400 transition-colors">
+                        {dayLabel}
+                      </h3>
+                      <span className="text-xs font-mono text-slate-500 dark:text-slate-400 capitalize">
+                        {shortDate}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-xs font-mono text-slate-600 dark:text-slate-400 tabular-nums">
+                      {stopsText} · ~{day.estimatedHours} h · {formatEurAmount(day.estimatedDayCostEur)}
+                      {day.stops.length >= 2 && typeof day.estimatedTravelKm === 'number' && (
+                        <> · {copy.kmBetweenStops(formatDecimalKm(day.estimatedTravelKm, language))}</>
+                      )}
+                    </p>
+                    {effectiveDayForecast && (
+                      <p className="mt-1.5 sm:hidden inline-flex items-center gap-1.5 text-xs font-mono text-slate-700 dark:text-slate-200 tabular-nums">
+                        {effectiveDayForecast.isRainy ? (
+                          <CloudRain className="w-3.5 h-3.5 text-blue-700 dark:text-blue-400 shrink-0" aria-hidden="true" />
+                        ) : effectiveDayForecast.mountainFogRisk ? (
+                          <Mountain className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" aria-hidden="true" />
+                        ) : (
+                          <CloudSun className="w-3.5 h-3.5 text-blue-700 dark:text-blue-400 shrink-0" aria-hidden="true" />
+                        )}
+                        <span>
+                          {effectiveDayForecast.ipma && !simulatedRain
+                            ? `${effectiveDayForecast.ipma.tMinC}–${effectiveDayForecast.ipma.tMaxC}°C · ${effectiveDayForecast.ipma.precipitaProb}%`
+                            : `${effectiveDayForecast.tempMinC}–${effectiveDayForecast.tempMaxC}°C · ${effectiveDayForecast.precipitationProbability}%`}
+                        </span>
+                        {effectiveDayForecast.ipma && !simulatedRain && (
+                          <span className="text-[11px] font-sans font-semibold text-blue-700 dark:text-blue-400">
+                            IPMA
+                          </span>
+                        )}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-3 shrink-0">
+                    {effectiveDayForecast && (
+                      <div className="hidden sm:flex items-center gap-2 text-xs text-slate-700 dark:text-slate-200 font-mono tabular-nums">
+                        {effectiveDayForecast.isRainy ? (
+                          <CloudRain className="w-4 h-4 text-blue-700 dark:text-blue-400" aria-hidden="true" />
+                        ) : effectiveDayForecast.mountainFogRisk ? (
+                          <Mountain className="w-4 h-4 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+                        ) : (
+                          <CloudSun className="w-4 h-4 text-blue-700 dark:text-blue-400" aria-hidden="true" />
+                        )}
+                        <span>
+                          {effectiveDayForecast.ipma && !simulatedRain
+                            ? `${effectiveDayForecast.ipma.tMinC}–${effectiveDayForecast.ipma.tMaxC}°C · ${effectiveDayForecast.ipma.precipitaProb}%`
+                            : `${effectiveDayForecast.tempMinC}–${effectiveDayForecast.tempMaxC}°C · ${effectiveDayForecast.precipitationProbability}%`}
+                        </span>
+                        {effectiveDayForecast.ipma && !simulatedRain && (
+                          <span className="text-[11px] font-sans font-semibold text-blue-700 dark:text-blue-400">
+                            IPMA
+                          </span>
+                        )}
+                      </div>
+                    )}
+                    <span className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                      {isExpanded ? (
+                        <ChevronUp className="w-4 h-4" aria-hidden="true" />
+                      ) : (
+                        <ChevronDown className="w-4 h-4" aria-hidden="true" />
+                      )}
+                    </span>
+                  </div>
+                </button>
+
+                {/* Quick Direct Shortcuts on Header to Open Weather or Nearby Google Maps */}
+                <div className="flex flex-wrap items-center gap-1.5 shrink-0 print:hidden">
+                  <button
+                    type="button"
+                    onClick={() => setInnerTabForDay(day.dayNumber, 'weather')}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap cursor-pointer ${
+                      isExpanded && currentInnerTab === 'weather'
+                        ? 'bg-blue-700 dark:bg-blue-600 text-white border-blue-700 dark:border-blue-500'
+                        : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700'
+                    }`}
+                  >
+                    <CloudSun className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>{isEn ? 'Weather · IPMA' : 'Tempo · IPMA'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setInnerTabForDay(day.dayNumber, 'nearby')}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap cursor-pointer ${
+                      isExpanded && currentInnerTab === 'nearby'
+                        ? 'bg-teal-700 dark:bg-teal-600 text-white border-teal-700 dark:border-teal-500'
+                        : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700'
+                    }`}
+                  >
+                    <ShoppingBag className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>{isEn ? 'Eat & Souvenirs' : 'Comer & Souvenirs'}</span>
+                  </button>
+                </div>
               </div>
 
-              <DayWeatherControlRow
-                day={day}
-                itinerary={itinerary}
-                targetDateIso={targetDateIso}
-                forecast={dayForecast}
-                simulatedRain={simulatedRain}
-                hasPlanBBackup={Boolean(planBBackups[day.dayNumber])}
-                isPreviewOpen={openPlanBDay === day.dayNumber}
-                language={language}
-                onTogglePreview={() =>
-                  setOpenPlanBDay((prev) => (prev === day.dayNumber ? null : day.dayNumber))
-                }
-                onApplyPlanB={(updatedDay) => {
-                  onApplyDayPlanB?.(day.dayNumber, updatedDay);
-                  setOpenPlanBDay(null);
-                }}
-                onRestoreOriginal={() => {
-                  onRestoreDayFromPlanB?.(day.dayNumber);
-                  setOpenPlanBDay(null);
-                }}
-              />
+              {isExpanded && (
+                <div className="p-4 sm:p-6 animate-panel-enter">
+                  {/* Inner Day Sub-Tabs */}
+                  <div
+                    role="tablist"
+                    aria-label={isEn ? `Day ${day.dayNumber} sections` : `Secções do Dia ${day.dayNumber}`}
+                    className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg print:hidden"
+                  >
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={currentInnerTab === 'stops'}
+                      onClick={() => setInnerTabForDay(day.dayNumber, 'stops')}
+                      className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                        currentInnerTab === 'stops'
+                          ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-50 shadow-xs'
+                          : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                      }`}
+                    >
+                      {isEn
+                        ? `Stops (${day.stops.length})`
+                        : `Paragens (${day.stops.length})`}
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      data-testid={`day-weather-tab-${day.dayNumber}`}
+                      aria-selected={currentInnerTab === 'weather'}
+                      onClick={() => setInnerTabForDay(day.dayNumber, 'weather')}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                        currentInnerTab === 'weather'
+                          ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-50 shadow-xs'
+                          : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                      }`}
+                    >
+                      <CloudSun className="w-3.5 h-3.5 text-blue-700 dark:text-blue-400" aria-hidden="true" />
+                      <span>
+                        {isEn
+                          ? 'Forecast (IPMA & SpotAzores)'
+                          : 'Previsão (IPMA & SpotAzores)'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      data-testid={`day-nearby-tab-${day.dayNumber}`}
+                      aria-selected={currentInnerTab === 'nearby'}
+                      onClick={() => setInnerTabForDay(day.dayNumber, 'nearby')}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                        currentInnerTab === 'nearby'
+                          ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-50 shadow-xs'
+                          : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                      }`}
+                    >
+                      <MapPin className="w-3.5 h-3.5 text-teal-700 dark:text-teal-400" aria-hidden="true" />
+                      <span>
+                        {isEn
+                          ? 'Eat & Souvenirs (CARTO)'
+                          : 'Comer & Souvenirs (CARTO)'}
+                      </span>
+                    </button>
+                  </div>
 
-              {day.stops.length === 0 ? (
-                <div className="mt-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 text-center">
-                  <p className="text-sm text-slate-600 dark:text-slate-300">{copy.emptyDay}</p>
-                </div>
-              ) : (
-                <div className="mt-5 space-y-5">
-                  {day.stops.map((stop, stopIndex) => {
+                  {currentInnerTab === 'weather' ? (
+                    <DayWeatherDetailPanel
+                      day={day}
+                      targetDateIso={targetDateIso}
+                      forecast={dayForecast}
+                      simulatedRain={simulatedRain}
+                      hasPlanBBackup={Boolean(planBBackups[day.dayNumber])}
+                      language={language}
+                      onOpenPlanBInStops={() => {
+                        setInnerTabForDay(day.dayNumber, 'stops');
+                        setOpenPlanBDay(day.dayNumber);
+                      }}
+                      onRestoreOriginal={() => {
+                        onRestoreDayFromPlanB?.(day.dayNumber);
+                        setOpenPlanBDay(null);
+                      }}
+                    />
+                  ) : currentInnerTab === 'nearby' ? (
+                    <DayNearbyGoogleMapsPanel
+                      day={day}
+                      cartoApiKey={cartoApiKey}
+                      language={language}
+                      theme={theme}
+                      syncMapWithTheme={syncMapWithTheme}
+                    />
+                  ) : (
+                    <>
+                      <DayWeatherControlRow
+                        day={day}
+                        itinerary={itinerary}
+                        targetDateIso={targetDateIso}
+                        forecast={dayForecast}
+                        simulatedRain={simulatedRain}
+                        hasPlanBBackup={Boolean(planBBackups[day.dayNumber])}
+                        isPreviewOpen={openPlanBDay === day.dayNumber}
+                        language={language}
+                        onTogglePreview={() =>
+                          setOpenPlanBDay((prev) =>
+                            prev === day.dayNumber ? null : day.dayNumber
+                          )
+                        }
+                        onApplyPlanB={(updatedDay) => {
+                          onApplyDayPlanB?.(day.dayNumber, updatedDay);
+                          setOpenPlanBDay(null);
+                        }}
+                        onRestoreOriginal={() => {
+                          onRestoreDayFromPlanB?.(day.dayNumber);
+                          setOpenPlanBDay(null);
+                        }}
+                      />
+
+                      {day.stops.length === 0 ? (
+                        <div className="mt-4 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 text-center">
+                          <p className="text-sm text-slate-600 dark:text-slate-300">
+                            {copy.emptyDay}
+                          </p>
+                        </div>
+                      ) : (
+                        <div className="mt-5 space-y-5">
+                          {day.stops.map((stop, stopIndex) => {
                     const localizedPlace = getLocalizedTerceiraPlace(stop.place, language);
                     const isSwapping = swappingStopId === stop.stopId;
                     const isClosedStop = isPlaceTemporarilyClosed(stop.place);
@@ -739,6 +1077,31 @@ export function ItineraryView({
                                   localizedPlace.category
                                 )}
                               </span>
+                              {(effectiveDayForecast?.isRainy ||
+                                effectiveDayForecast?.mountainFogRisk ||
+                                Boolean(planBBackups[day.dayNumber])) && (() => {
+                                const suit = getPlaceRainSuitability(stop.place);
+                                return (
+                                  <>
+                                    <span aria-hidden="true">·</span>
+                                    <span
+                                      className={
+                                        suit === 'indoor'
+                                          ? 'font-medium text-emerald-700 dark:text-emerald-400'
+                                          : suit === 'sheltered'
+                                            ? 'font-medium text-teal-700 dark:text-teal-400'
+                                            : 'font-medium text-amber-700 dark:text-amber-300'
+                                      }
+                                    >
+                                      {suit === 'indoor'
+                                        ? copy.weather.stopTagIndoor
+                                        : suit === 'sheltered'
+                                          ? copy.weather.stopTagSheltered
+                                          : copy.weather.stopTagOutdoor}
+                                    </span>
+                                  </>
+                                );
+                              })()}
                             </div>
 
                             <h4 className="mt-1.5 font-display text-lg sm:text-xl font-bold text-slate-900 dark:text-slate-50">
@@ -1060,6 +1423,10 @@ export function ItineraryView({
                       <Plus className="w-4 h-4" aria-hidden="true" />
                       <span>{copy.addStopButton(day.dayNumber)}</span>
                     </button>
+                  )}
+                </div>
+              )}
+                    </>
                   )}
                 </div>
               )}

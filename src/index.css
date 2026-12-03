@@ -57,11 +57,13 @@
   border: 1px solid #e2e8f0;
   box-shadow: 0 12px 28px -6px rgb(15 23 42 / 0.18);
   overflow: hidden;
+  max-width: calc(100vw - 48px);
 }
 
 .terceira-carto-popup .leaflet-popup-content {
   margin: 0.625rem;
   width: auto !important;
+  max-width: 100%;
 }
 
 .terceira-carto-popup .leaflet-popup-close-button {

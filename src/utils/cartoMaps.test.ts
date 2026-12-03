@@ -9,6 +9,7 @@ import {
   buildGoogleMapsPlaceSearchUrl,
   buildOpenStreetMapUrl,
   CARTO_BASEMAP_STYLES,
+  computePopupPanOffset,
   findNearbyTerceiraAttractions,
   formatDistanceKm,
   formatDurationPt,
@@ -134,3 +135,44 @@ test('findNearbyTerceiraAttractions returns tourist-only spots sorted by distanc
     assert.ok(results[i - 1].distanceMeters <= results[i].distanceMeters);
   }
 });
+
+test('buildGoogleMapsPlaceSearchUrl embeds synced coordinates when provided and nearby gems reflect real distances', () => {
+  const urlWithCoords = buildGoogleMapsPlaceSearchUrl('Serra do Cume', {
+    lat: 38.7095,
+    lng: -27.1124,
+  });
+  assert.ok(urlWithCoords.includes('38.709500%2C-27.112400'));
+
+  const salga = TERCEIRA_PLACES.find((p) => p.id === 'baia-da-salga')!;
+  const nearSalga = findNearbyTerceiraAttractions(salga.coordinates, 'nature_parks', 2500, [
+    'baia-da-salga',
+  ]);
+  const grutaAgulhas = nearSalga.find((r) => r.id === 'gem-gruta-agulhas');
+  assert.ok(grutaAgulhas, 'Gruta das Agulhas should be near Baía da Salga after coordinate sync');
+  assert.ok(grutaAgulhas.distanceMeters < 2000);
+
+  const lagoaPatas = TERCEIRA_PLACES.find((p) => p.id === 'lagoa-das-patas')!;
+  const nearLagoa = findNearbyTerceiraAttractions(lagoaPatas.coordinates, 'museums_heritage', 4000, [
+    'lagoa-das-patas',
+  ]);
+  const cisb = nearLagoa.find((r) => r.id === 'gem-cisb');
+  assert.ok(cisb, 'CISB Serra de Santa Bárbara should be near Lagoa das Patas');
+});
+
+test('computePopupPanOffset returns exact pan offsets when Leaflet popup clips container edges', () => {
+  const container = { left: 20, right: 370, top: 100, bottom: 530, width: 350, height: 430 };
+
+  // Popup comfortably inside padding
+  assert.deepEqual(
+    computePopupPanOffset({ left: 60, right: 290, top: 130, bottom: 420, width: 230, height: 290 }, container, 14),
+    { dx: 0, dy: 0 }
+  );
+
+  // Popup clipped at top and right edge on mobile
+  assert.deepEqual(
+    computePopupPanOffset({ left: 140, right: 382, top: 74, bottom: 390, width: 242, height: 316 }, container, 14),
+    { dx: 26, dy: -40 }
+  );
+});
+
+

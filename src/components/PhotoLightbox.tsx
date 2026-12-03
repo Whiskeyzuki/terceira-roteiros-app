@@ -36,10 +36,12 @@ interface PhotoLightboxProps {
   allPlaces: TerceiraPlace[];
   includedDayNumber: number | null;
   activeDayNumber: number;
+  totalDays?: number;
   hasActiveItinerary: boolean;
   language: AppLanguage;
   onClose: () => void;
   onSelectPlace: (place: TerceiraPlace) => void;
+  onChangeTargetDay?: (dayNumber: number) => void;
   onAddPlaceToDay?: (place: TerceiraPlace, dayNumber: number) => void;
 }
 
@@ -48,10 +50,12 @@ export function PhotoLightbox({
   allPlaces,
   includedDayNumber,
   activeDayNumber,
+  totalDays = 1,
   hasActiveItinerary,
   language,
   onClose,
   onSelectPlace,
+  onChangeTargetDay,
   onAddPlaceToDay,
 }: PhotoLightboxProps) {
   useEffect(() => {
@@ -305,7 +309,10 @@ export function PhotoLightbox({
                     <span>{copy.directionsGmaps}</span>
                   </a>
                   <a
-                    href={buildGoogleMapsPlaceSearchUrl(localizedPlace.name)}
+                    href={buildGoogleMapsPlaceSearchUrl(
+                      localizedPlace.name,
+                      localizedPlace.coordinates
+                    )}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-blue-700 dark:hover:text-blue-400 hover:underline"
@@ -319,33 +326,60 @@ export function PhotoLightbox({
           </div>
 
           {onAddPlaceToDay && (
-            <div className="pt-4 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+            <div className="pt-4 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2.5">
               {includedDayNumber ? (
                 <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-400">
                   <Check className="w-4 h-4" aria-hidden="true" />
                   {copy.includedInDay(includedDayNumber)}
                 </span>
-              ) : isClosed ? (
-                <button
-                  type="button"
-                  data-testid="lightbox-add-closed-warning"
-                  onClick={() => onAddPlaceToDay(place, activeDayNumber)}
-                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold text-amber-950 dark:text-amber-100 bg-amber-100 hover:bg-amber-200 dark:bg-amber-950/80 dark:hover:bg-amber-900/80 border-2 border-amber-500 dark:border-amber-600 rounded-lg transition-colors cursor-pointer"
-                >
-                  <AlertTriangle className="w-4 h-4 text-amber-700 dark:text-amber-300 shrink-0" aria-hidden="true" />
-                  <span>{copy.addClosedWithWarning(activeDayNumber, hasActiveItinerary)}</span>
-                </button>
               ) : (
-                <button
-                  type="button"
-                  onClick={() => onAddPlaceToDay(place, activeDayNumber)}
-                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-blue-700 hover:bg-blue-800 dark:bg-blue-600 dark:hover:bg-blue-500 rounded-lg transition-colors cursor-pointer"
-                >
-                  <Plus className="w-4 h-4" aria-hidden="true" />
-                  <span>
-                    {hasActiveItinerary ? copy.addToDay(activeDayNumber) : copy.startWithPlace}
-                  </span>
-                </button>
+                <>
+                  {hasActiveItinerary && totalDays > 1 && onChangeTargetDay && (
+                    <select
+                      value={activeDayNumber}
+                      onChange={(e) => onChangeTargetDay(Number(e.target.value))}
+                      data-testid="lightbox-target-day-select"
+                      aria-label={
+                        language === 'en'
+                          ? 'Target day for this place'
+                          : 'Dia de destino para este local'
+                      }
+                      className="px-2.5 py-2.5 text-xs font-medium bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 shrink-0 focus:outline-2 focus:outline-blue-700"
+                    >
+                      {Array.from({ length: totalDays }, (_, i) => i + 1).map((dayNum) => (
+                        <option key={dayNum} value={dayNum}>
+                          {UI_TEXT[language].maps.dayLabel(dayNum)}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+
+                  {isClosed ? (
+                    <button
+                      type="button"
+                      data-testid="lightbox-add-closed-warning"
+                      onClick={() => onAddPlaceToDay(place, activeDayNumber)}
+                      className="flex-1 min-w-[200px] inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold text-amber-950 dark:text-amber-100 bg-amber-100 hover:bg-amber-200 dark:bg-amber-950/80 dark:hover:bg-amber-900/80 border-2 border-amber-500 dark:border-amber-600 rounded-lg transition-colors cursor-pointer"
+                    >
+                      <AlertTriangle
+                        className="w-4 h-4 text-amber-700 dark:text-amber-300 shrink-0"
+                        aria-hidden="true"
+                      />
+                      <span>{copy.addClosedWithWarning(activeDayNumber, hasActiveItinerary)}</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => onAddPlaceToDay(place, activeDayNumber)}
+                      className="flex-1 min-w-[200px] inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-blue-700 hover:bg-blue-800 dark:bg-blue-600 dark:hover:bg-blue-500 rounded-lg transition-colors cursor-pointer"
+                    >
+                      <Plus className="w-4 h-4" aria-hidden="true" />
+                      <span>
+                        {hasActiveItinerary ? copy.addToDay(activeDayNumber) : copy.startWithPlace}
+                      </span>
+                    </button>
+                  )}
+                </>
               )}
             </div>
           )}

@@ -1,4 +1,4 @@
-import { Bookmark, Compass, Home, Map, Settings, SlidersHorizontal } from 'lucide-react';
+import { Bookmark, Compass, Home, Map, Search, Settings, SlidersHorizontal } from 'lucide-react';
 import { UI_TEXT } from '../utils/i18n';
 import { AppLanguage } from '../utils/settings';
 
@@ -10,6 +10,7 @@ interface HeaderProps {
   itineraryDaysCount: number | null;
   language: AppLanguage;
   onSelectTab: (tab: AppTab) => void;
+  onOpenQuickJump?: () => void;
 }
 
 export function Header({
@@ -18,8 +19,10 @@ export function Header({
   itineraryDaysCount,
   language,
   onSelectTab,
+  onOpenQuickJump,
 }: HeaderProps) {
   const copy = UI_TEXT[language];
+  const isEn = language === 'en';
   const tabs: {
     id: Exclude<AppTab, 'settings'>;
     label: string;
@@ -60,12 +63,12 @@ export function Header({
 
   return (
     <header className="sticky top-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-sm border-b border-slate-200 dark:border-slate-800 print:hidden">
-      <div className="max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4 lg:gap-8">
+      <div className="max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-8 h-14 sm:h-16 flex items-center justify-between gap-3 lg:gap-8">
         {/* Zone 1: Brand wordmark */}
         <button
           type="button"
           onClick={() => onSelectTab('home')}
-          className="font-display text-xl font-bold tracking-tight text-slate-900 dark:text-slate-50 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-blue-700 cursor-pointer"
+          className="font-display text-lg sm:text-xl font-bold tracking-tight text-slate-900 dark:text-slate-50 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-blue-700 cursor-pointer"
         >
           {copy.brand}
         </button>
@@ -117,29 +120,47 @@ export function Header({
           })}
         </nav>
 
-        {/* Zone 3: Settings button (accessible on desktop & mobile) */}
-        <button
-          type="button"
-          role="tab"
-          aria-selected={isSettingsActive}
-          data-testid="header-settings-button"
-          onClick={() => onSelectTab('settings')}
-          className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs lg:text-sm font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 ${
-            isSettingsActive
-              ? 'bg-slate-900 dark:bg-blue-600 text-white border-slate-900 dark:border-blue-600'
-              : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700'
-          }`}
-        >
-          <Settings className="w-4 h-4 shrink-0" aria-hidden="true" />
-          <span>{copy.tabs.settings}</span>
-        </button>
+        {/* Zone 3: Quick Jump + Settings */}
+        <div className="flex items-center gap-2 shrink-0">
+          {onOpenQuickJump && (
+            <button
+              type="button"
+              data-testid="header-quick-jump-button"
+              onClick={onOpenQuickJump}
+              aria-label={isEn ? 'Quick site navigation (Ctrl+K)' : 'Navegação rápida pelo site (Ctrl+K)'}
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
+            >
+              <Search className="w-3.5 h-3.5 text-blue-700 dark:text-blue-400 shrink-0" aria-hidden="true" />
+              <span>{isEn ? 'Quick jump' : 'Ir rápido'}</span>
+              <span className="hidden lg:inline font-mono text-[10px] text-slate-400 dark:text-slate-400">
+                Ctrl+K
+              </span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={isSettingsActive}
+            data-testid="header-settings-button"
+            onClick={() => onSelectTab('settings')}
+            className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 text-xs lg:text-sm font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 ${
+              isSettingsActive
+                ? 'bg-slate-900 dark:bg-blue-600 text-white border-slate-900 dark:border-blue-600'
+                : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700'
+            }`}
+          >
+            <Settings className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span className="hidden sm:inline">{copy.tabs.settings}</span>
+          </button>
+        </div>
       </div>
 
-      {/* Mobile scrollable tab strip */}
+      {/* Mobile full-visibility 5-column navigation bar (zero clipped tabs) */}
       <nav
         aria-label={copy.navAriaMobile}
         role="tablist"
-        className="md:hidden border-t border-slate-100 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 py-2 flex items-center gap-1.5 overflow-x-auto"
+        className="md:hidden border-t border-slate-100 dark:border-slate-800 bg-white dark:bg-slate-900 px-2 py-1.5 grid grid-cols-5 gap-1"
       >
         {tabs.map((tab) => {
           const Icon = tab.icon;
@@ -151,25 +172,27 @@ export function Header({
               role="tab"
               aria-selected={isActive}
               onClick={() => onSelectTab(tab.id)}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`inline-flex flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[11px] font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer min-h-[40px] ${
                 isActive
                   ? 'bg-blue-700 text-white'
-                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
-              <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              <span>{tab.shortLabel ?? tab.label}</span>
-              {tab.badge && (
-                <span
-                  className={`px-1.5 py-0.2 text-[10px] font-mono tabular-nums rounded ${
-                    isActive
-                      ? 'bg-blue-800 text-white'
-                      : 'bg-white dark:bg-slate-700 text-slate-700 dark:text-slate-200'
-                  }`}
-                >
-                  {tab.badge}
-                </span>
-              )}
+              <div className="relative inline-flex items-center">
+                <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                {tab.badge && (
+                  <span
+                    className={`ml-1 px-1 text-[9px] font-mono tabular-nums rounded ${
+                      isActive
+                        ? 'bg-blue-800 text-white'
+                        : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200'
+                    }`}
+                  >
+                    {tab.badge}
+                  </span>
+                )}
+              </div>
+              <span className="truncate max-w-full leading-none">{tab.shortLabel ?? tab.label}</span>
             </button>
           );
         })}
@@ -177,3 +200,4 @@ export function Header({
     </header>
   );
 }
+

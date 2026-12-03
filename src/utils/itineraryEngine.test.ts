@@ -6,6 +6,9 @@ import { getActivePlaces, isPlaceTemporarilyClosed, TERCEIRA_PLACES } from '../d
 import { getLocalizedTerceiraPlace } from '../data/terceiraPlacesEn';
 import {
   addPlaceToItineraryDay,
+  buildBatchRainPlanBUpdates,
+  buildCustomizedPlanBDay,
+  buildRainyDayPlanBPreview,
   computePathDistanceKm,
   createCustomItineraryWithPlace,
   generateTerceiraItinerary,
@@ -379,3 +382,88 @@ test('all accessibility and health constraints combined still leave enough acces
     }
   }
 });
+
+test('custom itinerary creation preserves startDate, out-of-range day falls back, and reorder normalizes slots', () => {
+  const angra = TERCEIRA_PLACES.find((p) => p.id === 'angra-do-heroismo')!;
+  const se = TERCEIRA_PLACES.find((p) => p.id === 'se-catedral-angra')!;
+  const jardim = TERCEIRA_PLACES.find((p) => p.id === 'jardim-duque-terceira')!;
+
+  const custom = createCustomItineraryWithPlace(angra, {
+    days: 2,
+    startDate: '2026-07-15',
+    budgetTier: 'balanced',
+    maxTotalBudgetEur: 120,
+    interests: ['heritage'],
+    pace: 'moderate',
+  });
+  assert.equal(custom.preferences.startDate, '2026-07-15');
+
+  const withFallbackDay = addPlaceToItineraryDay(custom, 99, se);
+  assert.equal(withFallbackDay.days[0].stops.length, 2);
+
+  const threeStops = addPlaceToItineraryDay(withFallbackDay, 1, jardim);
+  assert.equal(threeStops.days[0].stops.length, 3);
+
+  const reordered = moveStopWithinDay(threeStops, 1, threeStops.days[0].stops[0].stopId, 'down');
+  assert.equal(reordered.days[0].stops[0].slot, 'Manhã');
+  assert.equal(reordered.days[0].stops[1].slot, 'Tarde');
+  assert.equal(reordered.days[0].stops[2].slot, 'Fim de tarde');
+});
+
+test('Google Maps / CARTO coordinate audit fixes are in place for key Terceira landmarks', () => {
+  const salgueiros = TERCEIRA_PLACES.find((p) => p.id === 'zona-balnear-salgueiros')!;
+  assert.equal(salgueiros.zone, 'Praia da Vitória');
+  assert.ok(salgueiros.coordinates.lng > -27.1, 'Salgueiros should be in São Sebastião east coast');
+
+  const serraCume = TERCEIRA_PLACES.find((p) => p.id === 'serra-do-cume')!;
+  assert.ok(Math.abs(serraCume.coordinates.lat - 38.7095) < 0.002);
+  assert.ok(Math.abs(serraCume.coordinates.lng - -27.1124) < 0.002);
+
+  const cruzCanario = TERCEIRA_PLACES.find((p) => p.id === 'cruz-do-canario')!;
+  assert.ok(Math.abs(cruzCanario.coordinates.lat - 38.6444) < 0.002);
+  assert.ok(Math.abs(cruzCanario.coordinates.lng - -27.1316) < 0.002);
+
+  const mercado = TERCEIRA_PLACES.find((p) => p.id === 'mercado-duque-braganca')!;
+  assert.ok(Math.abs(mercado.coordinates.lng - -27.2221) < 0.002);
+});
+
+test('Rain Plan B provides alternative sheltered choices, supports selective overrides, and avoids cross-day duplicates in batch mode', () => {
+  const itinerary = generateTerceiraItinerary({
+    days: 3,
+    budgetTier: 'comfort',
+    maxTotalBudgetEur: 200,
+    interests: ['viewpoints', 'ocean', 'volcanoes'],
+    pace: 'moderate',
+  });
+
+  const preview = buildRainyDayPlanBPreview(itinerary, 1, { isRainy: true, mountainFogRisk: true });
+  assert.ok(preview && preview.replacements.length > 0);
+  const firstRep = preview.replacements[0];
+  assert.ok(Array.isArray(firstRep.alternativeOptions));
+
+  // Keep first replacement as original (null) and swap second if present
+  const selection: Record<string, typeof firstRep.toPlace | null> = {};
+  selection[firstRep.stopId] = null;
+  if (preview.replacements[1]) {
+    const r2 = preview.replacements[1];
+    selection[r2.stopId] = r2.alternativeOptions[0] ?? r2.toPlace;
+  }
+  const customized = buildCustomizedPlanBDay(itinerary, 1, selection);
+  assert.ok(customized);
+  assert.ok(customized.stops.some((s) => s.place.id === firstRep.fromPlace.id));
+
+  // Batch Plan B across Days 1 and 2 must never pick duplicate places across days
+  const batch = buildBatchRainPlanBUpdates(itinerary, {
+    1: { isRainy: true, mountainFogRisk: true },
+    2: { isRainy: true, mountainFogRisk: true },
+  });
+  assert.ok(batch.updatedDays.length >= 1);
+  assert.ok(batch.totalReplacements >= 1);
+  const batchDayMap = new Map(batch.updatedDays.map((d) => [d.dayNumber, d]));
+  const combinedIds = itinerary.days.flatMap((d) =>
+    (batchDayMap.get(d.dayNumber) ?? d).stops.map((s) => s.place.id)
+  );
+  assert.equal(new Set(combinedIds).size, combinedIds.length);
+});
+
+

@@ -10,14 +10,23 @@ import {
   normalizeTravelTipTopic,
   parseGoogleNewsRssXml,
   parseTravelTipsModelText,
-  TravelTipsPayload,
-  TravelTipSource,
-  TravelTipTopic,
-} from './src/utils/travelTips';
+  type TravelTipsPayload,
+  type TravelTipSource,
+  type TravelTipTopic,
+} from './src/utils/travelTips.ts';
 import {
-  fetchOpenMeteoTerceiraWeather,
-  TerceiraWeatherPayload,
-} from './src/utils/weather';
+  fetchCombinedTerceiraWeather,
+  type TerceiraWeatherPayload,
+} from './src/utils/weather.ts';
+import {
+  EAT_PRIMARY_TYPES,
+  EXCLUDED_PRIMARY_TYPES,
+  GOOGLE_PLACES_FIELD_MASK,
+  normalizeGooglePlacesResponse,
+  SHOP_PRIMARY_TYPES,
+  type NearbyPlaceCategory,
+  type NearbyPlacesResponse,
+} from './src/utils/nearbyGooglePlaces.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -349,21 +358,20 @@ const travelTipsCache = new Map<string, { payload: TravelTipsPayload; expiresAt:
 const WEATHER_CACHE_TTL_MS = 20 * 60 * 1000;
 const weatherCache = new Map<string, { payload: TerceiraWeatherPayload; expiresAt: number }>();
 
+const NEARBY_PLACES_CACHE_TTL_MS = 10 * 60 * 1000;
+const nearbyPlacesCache = new Map<string, { payload: NearbyPlacesResponse; expiresAt: number }>();
+
 function buildTravelTipsPrompt(
   language: 'pt' | 'en',
-  topic: TravelTipTopic,
-  customQuery: string
+  topic: TravelTipTopic
 ): string {
   const langLabel =
     language === 'en'
       ? 'English (clear, helpful, natural editorial travel tone)'
       : 'European Portuguese / Português europeu (pt-PT, claro, natural e prático — nunca português do Brasil)';
 
-  const topicFocus = customQuery
-    ? language === 'en'
-      ? `Focus specifically on answering this traveler question about Terceira Island, Azores using up-to-date Google Search results: "${customQuery}". Provide 2 to 4 practical tip cards covering distinct angles of this question.`
-      : `Foque-se especificamente em responder a esta dúvida do viajante sobre a Ilha Terceira, Açores usando resultados atualizados do Google Search: "${customQuery}". Forneça 2 a 4 cartões práticos sobre diferentes ângulos desta questão.`
-    : topic === 'season'
+  const topicFocus =
+    topic === 'season'
       ? language === 'en'
         ? 'Focus deeply on Best Time to Visit Terceira Island (seasonal weather, Atlantic ocean temperatures, Festas Sanjoaninas in June, Holy Spirit Impérios season, shoulder months, crowd levels). Return 3 to 4 cards.'
         : 'Foque-se em profundidade na Melhor Época para Visitar a Ilha Terceira (clima por estação, temperatura do mar, Festas Sanjoaninas em junho, época dos Impérios do Espírito Santo, meses intermédios e afluência). Devolva 3 a 4 cartões.'
@@ -380,8 +388,8 @@ function buildTravelTipsPrompt(
               ? 'Focus deeply on Weather, Packing & Practical Logistics for Terceira Island (microclimates & "four seasons in one day", waterproof layers, footwear for volcanic caves like Algar do Carvão, SpotAzores webcams, euro payments, emergency/safety). Return 3 to 4 cards.'
               : 'Foque-se em profundidade em Clima, Vestuário e Preparação Prática para a Ilha Terceira (microclimas e "quatro estações num dia", camadas impermeáveis, calçado para grutas vulcânicas como o Algar do Carvão, webcams SpotAzores, pagamentos em euros). Devolva 3 a 4 cartões.'
             : language === 'en'
-              ? 'Provide exactly 4 essential cards covering: (1) category "season" - Best time to visit & key festivals, (2) category "etiquette" - Local etiquette & Azorean traditions, (3) category "transport" - Transport & getting around the island, (4) category "practical" - Microclimates, packing & practical advice.'
-              : 'Forneça exatamente 4 cartões essenciais cobrindo: (1) category "season" - Melhor época para visitar e festas principais, (2) category "etiquette" - Etiqueta local e tradições açorianas, (3) category "transport" - Transportes e deslocação na ilha, (4) category "practical" - Clima, vestuário e preparação prática.';
+              ? 'Provide exactly 4 essential cards covering: (1) category "season" - Best time to visit & seasons, (2) category "etiquette" - Local etiquette & Azorean traditions, (3) category "transport" - Transport & getting around the island, (4) category "practical" - Microclimates, packing & practical advice.'
+              : 'Forneça exatamente 4 cartões essenciais cobrindo: (1) category "season" - Melhor época para visitar e estações do ano, (2) category "etiquette" - Etiqueta local e tradições açorianas, (3) category "transport" - Transportes e deslocação na ilha, (4) category "practical" - Clima, vestuário e preparação prática.';
 
   return `Use Google Search to gather accurate, up-to-date travel information about Terceira Island (Ilha Terceira, Azores, Portugal).
 
@@ -438,14 +446,8 @@ let wikivoyageCache: { text: string; expiresAt: number } | null = null;
 
 function buildGoogleNewsSearchQuery(
   language: 'pt' | 'en',
-  topic: TravelTipTopic,
-  customQuery: string
+  topic: TravelTipTopic
 ): string {
-  if (customQuery) {
-    return language === 'en'
-      ? `${customQuery} Terceira Island Azores`
-      : `${customQuery} Ilha Terceira Açores`;
-  }
   if (language === 'en') {
     switch (topic) {
       case 'season':
@@ -499,10 +501,9 @@ async function fetchWikivoyageTerceiraExtract(): Promise<string> {
 
 async function fetchLiveWebGroundingContext(
   language: 'pt' | 'en',
-  topic: TravelTipTopic,
-  customQuery: string
+  topic: TravelTipTopic
 ) {
-  const query = buildGoogleNewsSearchQuery(language, topic, customQuery);
+  const query = buildGoogleNewsSearchQuery(language, topic);
   const rssUrl =
     language === 'en'
       ? `https://news.google.com/rss/search?q=${encodeURIComponent(query)}&hl=en-US&gl=US&ceid=US:en`
@@ -567,10 +568,9 @@ let nativeGoogleSearchCooldownUntil = 0;
 async function generateTravelTipsWithSearch(
   ai: GoogleGenAI,
   language: 'pt' | 'en',
-  topic: TravelTipTopic,
-  customQuery: string
+  topic: TravelTipTopic
 ) {
-  const prompt = buildTravelTipsPrompt(language, topic, customQuery);
+  const prompt = buildTravelTipsPrompt(language, topic);
 
   // Tier 1: Native Gemini API Google Search grounding tool (skipped briefly if quota 429 was just hit)
   if (Date.now() >= nativeGoogleSearchCooldownUntil) {
@@ -622,7 +622,7 @@ async function generateTravelTipsWithSearch(
   }
 
   // Tier 2: Live Google News Search RSS + Live Terceira Weather + Wikivoyage synthesized via Gemini
-  const live = await fetchLiveWebGroundingContext(language, topic, customQuery);
+  const live = await fetchLiveWebGroundingContext(language, topic);
   const newsBlock =
     live.newsItems.length > 0
       ? live.newsItems
@@ -873,14 +873,14 @@ ${userMessage}`;
     }
 
     try {
-      const payload = await fetchOpenMeteoTerceiraWeather(forecastDays);
+      const payload = await fetchCombinedTerceiraWeather(forecastDays);
       weatherCache.set(cacheKey, {
         payload,
         expiresAt: Date.now() + WEATHER_CACHE_TTL_MS,
       });
       res.json({ ...payload, cached: false });
     } catch (err) {
-      console.error('[weather] Failed to fetch Open-Meteo forecast:', err);
+      console.error('[weather] Failed to fetch Terceira forecast:', err);
       res.status(502).json({
         errorCode: 'WEATHER_UNAVAILABLE',
         error: 'Não foi possível obter a previsão meteorológica para a Ilha Terceira.',
@@ -888,14 +888,169 @@ ${userMessage}`;
     }
   });
 
+  app.get('/api/nearby-places', async (req, res) => {
+    const lat = Number(req.query.lat);
+    const lng = Number(req.query.lng);
+    if (
+      !Number.isFinite(lat) ||
+      !Number.isFinite(lng) ||
+      lat < 38.0 ||
+      lat > 39.5 ||
+      lng < -28.0 ||
+      lng > -26.5
+    ) {
+      res.status(400).json({
+        errorCode: 'INVALID_COORDINATES',
+        error: 'Coordenadas inválidas para a Ilha Terceira.',
+      });
+      return;
+    }
+
+    const rawRadius = Number(req.query.radius);
+    const radiusMeters = Number.isFinite(rawRadius)
+      ? Math.max(500, Math.min(15000, Math.round(rawRadius)))
+      : 2500;
+    const rawCat = typeof req.query.category === 'string' ? req.query.category.trim() : 'eat';
+    const category: NearbyPlaceCategory =
+      rawCat === 'shop' ? 'shop' : rawCat === 'all' ? 'all' : 'eat';
+    const language = req.query.lang === 'en' ? 'en' : 'pt';
+    const customQuery =
+      typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 80) : '';
+    const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
+
+    const cacheKey = `${lat.toFixed(4)}:${lng.toFixed(4)}:${radiusMeters}:${category}:${language}:${customQuery.toLowerCase()}`;
+    if (!forceRefresh) {
+      const hit = nearbyPlacesCache.get(cacheKey);
+      if (hit && hit.expiresAt > Date.now()) {
+        res.json({ ...hit.payload, cached: true });
+        return;
+      }
+    }
+
+    const mapsApiKey = (
+      process.env.GOOGLE_MAPS_API_KEY ??
+      process.env.VITE_GOOGLE_MAPS_API_KEY ??
+      ''
+    ).trim();
+
+    if (!mapsApiKey) {
+      res.status(503).json({
+        errorCode: 'MISSING_MAPS_API_KEY',
+        error:
+          language === 'en'
+            ? 'Google Maps Places search is unavailable because GOOGLE_MAPS_API_KEY is not configured.'
+            : 'A pesquisa Google Maps Places está indisponível porque GOOGLE_MAPS_API_KEY não está configurada.',
+      });
+      return;
+    }
+
+    try {
+      const isTextSearch = customQuery.length > 0;
+      const endpoint = isTextSearch
+        ? 'https://places.googleapis.com/v1/places:searchText'
+        : 'https://places.googleapis.com/v1/places:searchNearby';
+
+      const bodyPayload = isTextSearch
+        ? {
+            textQuery: `${customQuery} Ilha Terceira`,
+            pageSize: 15,
+            languageCode: language === 'en' ? 'en' : 'pt-PT',
+            regionCode: 'PT',
+            locationBias: {
+              circle: {
+                center: { latitude: lat, longitude: lng },
+                radius: radiusMeters,
+              },
+            },
+          }
+        : {
+            includedPrimaryTypes:
+              category === 'eat'
+                ? EAT_PRIMARY_TYPES
+                : category === 'shop'
+                  ? SHOP_PRIMARY_TYPES
+                  : [...EAT_PRIMARY_TYPES, ...SHOP_PRIMARY_TYPES],
+            excludedPrimaryTypes: EXCLUDED_PRIMARY_TYPES,
+            maxResultCount: 15,
+            rankPreference: 'POPULARITY',
+            languageCode: language === 'en' ? 'en' : 'pt-PT',
+            regionCode: 'PT',
+            locationRestriction: {
+              circle: {
+                center: { latitude: lat, longitude: lng },
+                radius: radiusMeters,
+              },
+            },
+          };
+
+      const upstreamRes = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Goog-Api-Key': mapsApiKey,
+          'X-Goog-FieldMask': GOOGLE_PLACES_FIELD_MASK,
+          'X-Goog-Maps-Solution-ID': 'gmp_mcp_codeassist_v1_aistudio',
+        },
+        body: JSON.stringify(bodyPayload),
+        signal: AbortSignal.timeout(8000),
+      });
+
+      if (!upstreamRes.ok) {
+        const errText = await upstreamRes.text().catch(() => '');
+        console.error(
+          `[nearby-places] Places API error (${upstreamRes.status}):`,
+          errText.slice(0, 260)
+        );
+        res.status(upstreamRes.status === 429 ? 429 : 502).json({
+          errorCode: upstreamRes.status === 429 ? 'PLACES_QUOTA_EXCEEDED' : 'PLACES_API_ERROR',
+          error:
+            language === 'en'
+              ? 'Unable to load nearby Google Maps places right now. Please check your network or API quota.'
+              : 'Não foi possível carregar locais próximos no Google Maps neste momento. Verifique a ligação ou a quota da API.',
+        });
+        return;
+      }
+
+      const rawJson = await upstreamRes.json();
+      const places = normalizeGooglePlacesResponse(
+        rawJson,
+        { lat, lng },
+        isTextSearch ? radiusMeters * 2.5 : radiusMeters
+      );
+
+      const payload: NearbyPlacesResponse = {
+        category,
+        radiusMeters,
+        origin: { lat, lng },
+        ...(customQuery ? { query: customQuery } : {}),
+        places,
+        cached: false,
+      };
+
+      nearbyPlacesCache.set(cacheKey, {
+        payload,
+        expiresAt: Date.now() + NEARBY_PLACES_CACHE_TTL_MS,
+      });
+
+      res.json(payload);
+    } catch (err) {
+      console.error('[nearby-places] Request failed:', err);
+      res.status(502).json({
+        errorCode: 'PLACES_NETWORK_ERROR',
+        error:
+          language === 'en'
+            ? 'Unable to reach Google Maps Places service right now.'
+            : 'Não foi possível contactar o serviço Google Maps Places neste momento.',
+      });
+    }
+  });
+
   app.get('/api/travel-tips', async (req, res) => {
     const language = req.query.lang === 'en' ? 'en' : 'pt';
     const topic = normalizeTravelTipTopic(req.query.topic);
-    const customQuery =
-      typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 140) : '';
     const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
 
-    const cacheKey = `${language}:${topic}:${customQuery.toLowerCase()}`;
+    const cacheKey = `${language}:${topic}`;
     if (!forceRefresh) {
       const hit = travelTipsCache.get(cacheKey);
       if (hit && hit.expiresAt > Date.now()) {
@@ -920,14 +1075,12 @@ ${userMessage}`;
       const { parsed, sources, searchQueries, modelUsed } = await generateTravelTipsWithSearch(
         ai,
         language,
-        topic,
-        customQuery
+        topic
       );
 
       const payload: TravelTipsPayload = {
         language,
         topic,
-        ...(customQuery ? { customQuery } : {}),
         updatedAt: new Date().toISOString(),
         overview: parsed.overview,
         tips: parsed.tips,

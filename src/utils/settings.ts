@@ -1,4 +1,4 @@
-import { CartoBasemapStyle } from './cartoMaps';
+import type { CartoBasemapStyle } from './cartoMaps.ts';
 
 export type AppLanguage = 'pt' | 'en';
 export type AppTheme = 'light' | 'dark';

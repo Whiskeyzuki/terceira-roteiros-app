@@ -289,6 +289,33 @@ export const UI_TEXT = {
         reasonRain: 'Exposto à chuva',
         reasonFog: 'Risco de nevoeiro',
         reasonClosed: 'Local fechado',
+        batchRainAlertTitle: (rainDaysCount: number) =>
+          rainDaysCount === 1
+            ? '1 dia com risco de chuva ou nevoeiro na serra'
+            : `${rainDaysCount} dias com risco de chuva ou nevoeiro na serra`,
+        batchRainClearHint:
+          'Sem chuva prevista — ative «Simular chuva» para testar trocas abrigadas.',
+        batchApplyPlanBBtn: (daysCount: number, swapsCount: number) =>
+          `Proteger ${daysCount} ${daysCount === 1 ? 'dia' : 'dias'} com Plano B (${swapsCount} trocas)`,
+        batchRestorePlanBBtn: (daysCount: number) =>
+          `Repor plano original (${daysCount} ${daysCount === 1 ? 'dia' : 'dias'})`,
+        planBStatusSummary: (exposedCount: number, isFogOnly: boolean) =>
+          exposedCount === 0
+            ? 'Dia já protegido contra chuva'
+            : isFogOnly
+              ? `${exposedCount} ${exposedCount === 1 ? 'miradouro alto sujeito a nevoeiro' : 'miradouros altos sujeitos a nevoeiro'}`
+              : `${exposedCount} ${exposedCount === 1 ? 'paragem ao ar livre exposta à chuva' : 'paragens ao ar livre expostas à chuva'}`,
+        planBButtonCount: (swapsCount: number) =>
+          swapsCount > 0 ? `Plano B (${swapsCount} ${swapsCount === 1 ? 'troca' : 'trocas'})` : 'Ver Plano B',
+        planBSwapToggleOn: 'Trocar por abrigado',
+        planBSwapToggleOff: 'Manter original',
+        planBAlternativeLabel: 'Outra opção abrigada:',
+        planBApplySelectedBtn: (count: number) =>
+          count === 1 ? 'Aplicar 1 troca abrigada' : `Aplicar ${count} trocas abrigadas`,
+        planBKeepOnlyHint: 'Ative pelo menos uma troca acima para atualizar o dia.',
+        stopTagIndoor: 'Espaço interior (seguro à chuva)',
+        stopTagSheltered: 'Zona abrigada',
+        stopTagOutdoor: 'Ao ar livre',
       },
     },
     explore: {
@@ -459,19 +486,15 @@ export const UI_TEXT = {
       kicker: 'Informação Atualizada · Google Search',
       heading: 'Dicas de Viagem',
       subtitle:
-        'Conselhos práticos sobre a melhor época para visitar, etiqueta local, transportes e clima na Ilha Terceira, consultados em tempo real através do Google Search.',
+        'Conselhos práticos sobre a melhor época para visitar, etiqueta local, transportes e clima na Ilha Terceira.',
       refreshBtn: 'Atualizar',
       refreshingBtn: 'A atualizar...',
-      searchPlaceholder: 'Pesquisar dica (ex.: EVT, clima)...',
-      searchSubmit: 'Pesquisar',
-      clearSearch: 'Limpar pesquisa',
-      loadingLabel: 'A consultar informações atualizadas sobre a Ilha Terceira via Google Search...',
-      errorTitle: 'Não foi possível carregar as dicas via Google Search',
+      loadingLabel: 'A consultar informações atualizadas sobre a Ilha Terceira...',
+      errorTitle: 'Não foi possível carregar as dicas de viagem',
       retryBtn: 'Tentar novamente',
-      sourcesHeading: 'Fontes consultadas via Google Search',
+      sourcesHeading: 'Fontes consultadas',
       noSourcesNote: 'Informação validada com apoio do Google Search.',
       updatedLabel: 'Atualizado',
-      customQuestionBadge: (q: string) => `Pesquisa: «${q}»`,
       categoryLabels: {
         season: 'Melhor Época',
         etiquette: 'Etiqueta Local',
@@ -679,6 +702,33 @@ export const UI_TEXT = {
         reasonRain: 'Rain exposed',
         reasonFog: 'Fog risk',
         reasonClosed: 'Venue closed',
+        batchRainAlertTitle: (rainDaysCount: number) =>
+          rainDaysCount === 1
+            ? '1 day has rain or highland fog risk'
+            : `${rainDaysCount} days have rain or highland fog risk`,
+        batchRainClearHint:
+          'No rain forecast — toggle “Simulate rain” anytime to test sheltered alternatives.',
+        batchApplyPlanBBtn: (daysCount: number, swapsCount: number) =>
+          `Protect ${daysCount} ${daysCount === 1 ? 'day' : 'days'} with Plan B (${swapsCount} swaps)`,
+        batchRestorePlanBBtn: (daysCount: number) =>
+          `Restore original (${daysCount} ${daysCount === 1 ? 'day' : 'days'})`,
+        planBStatusSummary: (exposedCount: number, isFogOnly: boolean) =>
+          exposedCount === 0
+            ? 'Day already rain-sheltered'
+            : isFogOnly
+              ? `${exposedCount} ${exposedCount === 1 ? 'highland viewpoint with fog risk' : 'highland viewpoints with fog risk'}`
+              : `${exposedCount} ${exposedCount === 1 ? 'open-air stop exposed to rain' : 'open-air stops exposed to rain'}`,
+        planBButtonCount: (swapsCount: number) =>
+          swapsCount > 0 ? `Plan B (${swapsCount} ${swapsCount === 1 ? 'swap' : 'swaps'})` : 'View Plan B',
+        planBSwapToggleOn: 'Swap to sheltered',
+        planBSwapToggleOff: 'Keep original',
+        planBAlternativeLabel: 'Another sheltered option:',
+        planBApplySelectedBtn: (count: number) =>
+          count === 1 ? 'Apply 1 sheltered swap' : `Apply ${count} sheltered swaps`,
+        planBKeepOnlyHint: 'Select at least one swap above to update this day.',
+        stopTagIndoor: 'Indoor venue (rain safe)',
+        stopTagSheltered: 'Sheltered area',
+        stopTagOutdoor: 'Open air',
       },
     },
     explore: {
@@ -849,19 +899,15 @@ export const UI_TEXT = {
       kicker: 'Up-to-Date Guide · Google Search',
       heading: 'Travel Tips',
       subtitle:
-        'Helpful advice on the best time to visit, local etiquette, transport options, and weather on Terceira Island, grounded with live Google Search information.',
+        'Helpful advice on the best time to visit, local etiquette, transport options, and weather on Terceira Island.',
       refreshBtn: 'Refresh',
       refreshingBtn: 'Refreshing...',
-      searchPlaceholder: 'Ask a tip (e.g. EVT buses, weather)...',
-      searchSubmit: 'Search',
-      clearSearch: 'Clear search',
-      loadingLabel: 'Fetching up-to-date Terceira Island advice via Google Search...',
-      errorTitle: 'Could not load travel tips via Google Search',
+      loadingLabel: 'Fetching up-to-date Terceira Island advice...',
+      errorTitle: 'Could not load travel tips',
       retryBtn: 'Try again',
-      sourcesHeading: 'Sources consulted via Google Search',
+      sourcesHeading: 'Sources consulted',
       noSourcesNote: 'Grounded with Google Search.',
       updatedLabel: 'Updated',
-      customQuestionBadge: (q: string) => `Query: "${q}"`,
       categoryLabels: {
         season: 'Best Time',
         etiquette: 'Local Etiquette',

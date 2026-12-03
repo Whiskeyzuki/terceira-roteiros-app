@@ -2,6 +2,7 @@ import { useMemo, useState, type ComponentType } from 'react';
 import {
   Accessibility,
   AlertTriangle,
+  ArrowLeft,
   Binoculars,
   Castle,
   Check,
@@ -65,6 +66,8 @@ interface ExploreGalleryProps {
   viewMode?: 'grid' | 'map';
   onSelectPlaceType?: (placeType: PlaceType | 'all') => void;
   onChangeViewMode?: (mode: 'grid' | 'map') => void;
+  onChangeTargetDay?: (dayNumber: number) => void;
+  onBackToItinerary?: () => void;
   onInspectPhoto: (place: TerceiraPlace) => void;
   onAddPlaceToDay: (place: TerceiraPlace, dayNumber: number) => void;
 }
@@ -92,6 +95,8 @@ export function ExploreGallery({
   viewMode: controlledViewMode,
   onSelectPlaceType,
   onChangeViewMode,
+  onChangeTargetDay,
+  onBackToItinerary,
   onInspectPhoto,
   onAddPlaceToDay,
 }: ExploreGalleryProps) {
@@ -385,6 +390,18 @@ export function ExploreGallery({
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
+          {itinerary && onBackToItinerary && (
+            <button
+              type="button"
+              data-testid="explore-back-to-itinerary"
+              onClick={onBackToItinerary}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-blue-700 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/60 hover:bg-blue-100 dark:hover:bg-blue-950/90 border border-blue-200 dark:border-blue-800 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>{language === 'en' ? 'Back to itinerary' : 'Voltar ao roteiro'}</span>
+            </button>
+          )}
+
           <div
             role="group"
             aria-label={language === 'en' ? 'View mode' : 'Modo de visualização'}
@@ -417,6 +434,27 @@ export function ExploreGallery({
               <span>{copy.viewMap}</span>
             </button>
           </div>
+
+          {itinerary && itinerary.days.length > 1 && onChangeTargetDay && (
+            <label className="inline-flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300">
+              <span className="font-medium whitespace-nowrap">
+                {language === 'en' ? 'Add to:' : 'Adicionar ao:'}
+              </span>
+              <select
+                value={activeDayNumber}
+                onChange={(e) => onChangeTargetDay(Number(e.target.value))}
+                data-testid="explore-target-day-select"
+                aria-label={language === 'en' ? 'Target itinerary day' : 'Dia de destino no roteiro'}
+                className="px-2.5 py-1.5 text-xs font-medium bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 focus:outline-2 focus:outline-blue-700"
+              >
+                {itinerary.days.map((d) => (
+                  <option key={d.dayNumber} value={d.dayNumber}>
+                    {UI_TEXT[language].maps.dayLabel(d.dayNumber)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
 
           <p className="text-xs font-mono text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap">
             {copy.visibleCount(filteredPlaces.length, TERCEIRA_PLACES.length)}

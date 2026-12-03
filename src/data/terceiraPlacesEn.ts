@@ -756,16 +756,16 @@ const PLACE_TRANSLATIONS_EN: Record<string, PlaceTranslation> = {
     name: 'Salgueiros Natural Ocean Pools',
     costNote: 'Free admission',
     shortSummary:
-      'Volcanic ocean swimming pool framed by black basalt boulders and guardrails east of Angra.',
+      'Volcanic ocean swimming pool and peaceful bay framed by black basalt near Vila de São Sebastião.',
     description:
-      'Between São Pedro and Ribeirinha, Salgueiros forms a peaceful basalt inlet shaped by ancient lava flows, offering a wave-sheltered swimming basin, stone decks and open sea horizons.',
+      'Along the southeast coast near Vila de São Sebastião, Salgueiros forms a calm basalt inlet beside the village’s old harbor, offering a wave-sheltered swimming basin, stone sun decks and picnic lawns.',
     photoTip:
       'Stand along the curved pool wall to frame Atlantic surf breaking against dark volcanic rock behind calm water.',
     practicalTip:
-      'Quieter spot off the busiest tourist routes, less than 10 minutes’ drive east of Angra.',
+      'Peaceful spot with picnic tables and changing facilities just minutes from Vila de São Sebastião and Porto Martins.',
     imageAlt:
       'Real photograph of Salgueiros Natural Pools framed by black volcanic rock on Terceira Island',
-    elevationOrFeature: 'Basalt Pool · South',
+    elevationOrFeature: 'Basalt Pool · S. Sebastião',
     accessibilityNote:
       'Easy road access and waterfront parking; stepping down onto the lower pool decks involves a short flight of stairs.',
     healthCaution: 'Limited natural shade available; bring sun protection on bright summer days.',

@@ -1,4 +1,4 @@
-import { AppLanguage } from './settings';
+import type { AppLanguage } from './settings.ts';
 
 export type TravelTipTopic = 'all' | 'season' | 'etiquette' | 'transport' | 'practical';
 
@@ -20,7 +20,6 @@ export interface TravelTipSource {
 export interface TravelTipsPayload {
   language: AppLanguage;
   topic: TravelTipTopic;
-  customQuery?: string;
   updatedAt: string;
   overview: string;
   tips: TravelTipCard[];

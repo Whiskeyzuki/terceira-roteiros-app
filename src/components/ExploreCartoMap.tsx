@@ -28,6 +28,7 @@ import {
   CARTO_ATTRIBUTION,
   CARTO_BASEMAP_STYLES,
   CartoBasemapStyle,
+  computePopupPanOffset,
   LatLngPoint,
   TERCEIRA_MAP_CENTER,
 } from '../utils/cartoMaps';
@@ -54,10 +55,10 @@ const ZONE_QUICK_VIEW_COORDS: {
   zoom?: number;
 }[] = [
   { id: 'all' },
-  { id: 'Angra do Heroísmo', center: { lat: 38.653, lng: -27.22 }, zoom: 14 },
-  { id: 'Interior & Serra', center: { lat: 38.722, lng: -27.205 }, zoom: 13 },
-  { id: 'Biscoitos & Norte', center: { lat: 38.795, lng: -27.26 }, zoom: 13 },
-  { id: 'Praia da Vitória', center: { lat: 38.732, lng: -27.065 }, zoom: 13 },
+  { id: 'Angra do Heroísmo', center: { lat: 38.655, lng: -27.222 }, zoom: 14 },
+  { id: 'Interior & Serra', center: { lat: 38.729, lng: -27.265 }, zoom: 12 },
+  { id: 'Biscoitos & Norte', center: { lat: 38.785, lng: -27.275 }, zoom: 12 },
+  { id: 'Praia da Vitória', center: { lat: 38.695, lng: -27.08 }, zoom: 12 },
 ];
 
 function escapeHtml(raw: string): string {
@@ -192,12 +193,11 @@ export function ExploreCartoMap({
     const markersLayer = L.layerGroup().addTo(map);
 
     const popup = L.popup({
-      maxWidth: 278,
-      minWidth: 248,
+      maxWidth: 268,
+      minWidth: 210,
       offset: [0, -6],
       className: 'terceira-carto-popup',
-      autoPanPaddingTopLeft: L.point(28, 36),
-      autoPanPaddingBottomRight: L.point(28, 28),
+      autoPan: false,
     });
     if (popupContainerRef.current) {
       popup.setContent(popupContainerRef.current);
@@ -216,7 +216,22 @@ export function ExploreCartoMap({
     markersLayerRef.current = markersLayer;
     popupRef.current = popup;
 
+    const rafId = window.requestAnimationFrame(() => {
+      map.invalidateSize();
+    });
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(() => {
+        window.requestAnimationFrame(() => {
+          mapInstanceRef.current?.invalidateSize();
+        });
+      });
+      resizeObserver.observe(container);
+    }
+
     return () => {
+      window.cancelAnimationFrame(rafId);
+      resizeObserver?.disconnect();
       map.remove();
       mapInstanceRef.current = null;
       tileLayerRef.current = null;
@@ -297,23 +312,36 @@ export function ExploreCartoMap({
       .setLatLng([selectedPlace.coordinates.lat, selectedPlace.coordinates.lng])
       .openOn(map);
 
-    const frame = window.requestAnimationFrame(() => {
-      if (!mapInstanceRef.current || !popupRef.current) return;
-      popupRef.current.update();
-      const mapSize = mapInstanceRef.current.getSize();
-      if (mapSize.y > 320 && mapSize.x > 340) {
-        mapInstanceRef.current.panInside(
-          [selectedPlace.coordinates.lat, selectedPlace.coordinates.lng],
-          {
-            paddingTopLeft: L.point(160, 355),
-            paddingBottomRight: L.point(160, 56),
-            animate: true,
-          }
-        );
+    const adjustPopupBounds = () => {
+      const m = mapInstanceRef.current;
+      const p = popupRef.current;
+      if (!m || !p || !m.hasLayer(p)) return;
+      p.update();
+      const popupEl = p.getElement();
+      const mapEl = m.getContainer();
+      if (!popupEl || !mapEl) return;
+      const { dx, dy } = computePopupPanOffset(
+        popupEl.getBoundingClientRect(),
+        mapEl.getBoundingClientRect(),
+        14
+      );
+      if (dx !== 0 || dy !== 0) {
+        m.panBy([dx, dy], { animate: false });
       }
-    });
+    };
 
-    return () => window.cancelAnimationFrame(frame);
+    let frame2 = 0;
+    const frame1 = window.requestAnimationFrame(() => {
+      adjustPopupBounds();
+      frame2 = window.requestAnimationFrame(adjustPopupBounds);
+    });
+    const timer = window.setTimeout(adjustPopupBounds, 90);
+
+    return () => {
+      window.cancelAnimationFrame(frame1);
+      if (frame2) window.cancelAnimationFrame(frame2);
+      window.clearTimeout(timer);
+    };
   }, [selectedPlace, language]);
 
   const handleFocusDirectoryItem = (place: TerceiraPlace) => {
@@ -439,7 +467,7 @@ export function ExploreCartoMap({
       </div>
 
       <div className="mt-3 grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-        <div className="lg:col-span-8 h-[420px] sm:h-[520px] w-full rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-800">
+        <div className="lg:col-span-8 h-[430px] sm:h-[520px] w-full rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-800">
           <div
             ref={mapContainerRef}
             data-testid="carto-explore-canvas"
@@ -565,8 +593,8 @@ export function ExploreCartoMap({
         selectedPlace &&
         localizedSelected &&
         createPortal(
-          <div className="w-[248px] p-0.5 text-slate-900 dark:text-slate-100">
-            <div className="h-24 w-full rounded-lg overflow-hidden bg-slate-100 dark:bg-slate-800 relative mb-2">
+          <div className="w-[224px] sm:w-[248px] p-0.5 text-slate-900 dark:text-slate-100">
+            <div className="h-16 sm:h-24 w-full rounded-lg overflow-hidden bg-slate-100 dark:bg-slate-800 relative mb-1.5 sm:mb-2">
               <PlaceImage
                 src={localizedSelected.image}
                 alt={localizedSelected.imageAlt}
@@ -574,7 +602,7 @@ export function ExploreCartoMap({
                 language={language}
                 className="w-full h-full object-cover"
               />
-              <span className="absolute bottom-1.5 left-1.5 px-2 py-0.5 rounded bg-slate-950/80 text-white text-[10px] font-mono">
+              <span className="absolute bottom-1 left-1 sm:bottom-1.5 sm:left-1.5 px-1.5 sm:px-2 py-0.5 rounded bg-slate-950/80 text-white text-[10px] font-mono">
                 {formatCurrencyEur(localizedSelected.estimatedCostEur, language)} ·{' '}
                 {localizedSelected.durationHours} h
               </span>
@@ -589,18 +617,18 @@ export function ExploreCartoMap({
               )}
             </p>
 
-            <h3 className="font-display font-bold text-sm text-slate-900 dark:text-slate-50 mt-0.5 leading-snug">
+            <h3 className="font-display font-bold text-[13px] sm:text-sm text-slate-900 dark:text-slate-50 mt-0.5 leading-snug">
               {localizedSelected.name}
             </h3>
 
             {isPlaceTemporarilyClosed(selectedPlace) && (
-              <p className="mt-1.5 inline-flex items-start gap-1 text-[11px] font-medium text-amber-900 dark:text-amber-200 bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800 rounded px-2 py-1 leading-snug">
+              <p className="mt-1 sm:mt-1.5 inline-flex items-start gap-1 text-[11px] font-medium text-amber-900 dark:text-amber-200 bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800 rounded px-2 py-0.5 sm:py-1 leading-snug">
                 <AlertTriangle className="w-3 h-3 shrink-0 mt-0.5" aria-hidden="true" />
                 <span>{localizedSelected.closureNote ?? copy.closedBtn}</span>
               </p>
             )}
 
-            <p className="mt-1 text-[11px] text-slate-600 dark:text-slate-300 inline-flex items-center gap-1">
+            <p className="mt-0.5 sm:mt-1 text-[11px] text-slate-600 dark:text-slate-300 inline-flex items-center gap-1 leading-snug">
               <Accessibility
                 className="w-3 h-3 text-blue-700 dark:text-blue-400 shrink-0"
                 aria-hidden="true"
@@ -611,7 +639,7 @@ export function ExploreCartoMap({
               </span>
             </p>
 
-            <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+            <div className="mt-1.5 sm:mt-2.5 flex flex-wrap items-center gap-1 sm:gap-1.5">
               <button
                 type="button"
                 onClick={() => onInspectPhoto(selectedPlace)}

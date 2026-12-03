@@ -247,7 +247,7 @@ export function ItineraryBuilder({
               <span className="block text-sm font-semibold text-slate-900 dark:text-slate-100 mb-2">
                 {copy.dailyPace}
               </span>
-              <div className="grid grid-cols-3 gap-2 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5 sm:gap-2 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
                 {ALL_PACES.map((paceKey) => {
                   const active = preferences.pace === paceKey;
                   const option = copy.paceOptions[paceKey];
@@ -259,16 +259,16 @@ export function ItineraryBuilder({
                         onChangePreferences({ ...preferences, pace: paceKey })
                       }
                       aria-pressed={active}
-                      className={`px-2.5 py-2 rounded-md text-left transition-colors cursor-pointer ${
+                      className={`px-3 sm:px-2.5 py-2 rounded-md text-left flex sm:block items-center justify-between gap-2 transition-colors cursor-pointer ${
                         active
                           ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-50 shadow-xs'
                           : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
                       }`}
                     >
-                      <span className="block text-xs font-semibold whitespace-nowrap">
+                      <span className="block text-xs font-semibold">
                         {option.label}
                       </span>
-                      <span className="block text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                      <span className="block text-[11px] text-slate-500 dark:text-slate-400">
                         {option.hint}
                       </span>
                     </button>
@@ -282,7 +282,7 @@ export function ItineraryBuilder({
               <span className="block text-sm font-semibold text-slate-900 dark:text-slate-100 mb-2">
                 {copy.budgetProfile}
               </span>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 {ALL_TIERS.map((tier) => {
                   const active = preferences.budgetTier === tier;
                   const config = getBudgetTierConfig(tier, language);

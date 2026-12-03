@@ -801,6 +801,7 @@ export function createCustomItineraryWithPlace(
     createdAt: new Date().toISOString(),
     preferences: {
       days: daysCount,
+      startDate: preferences?.startDate,
       budgetTier: preferences?.budgetTier ?? 'balanced',
       maxTotalBudgetEur,
       interests: preferences?.interests?.length ? preferences.interests : [place.category],
@@ -825,10 +826,14 @@ export function addPlaceToItineraryDay(
   );
   if (alreadyExists) return itinerary;
 
+  const resolvedDayNumber = itinerary.days.some((d) => d.dayNumber === dayNumber)
+    ? dayNumber
+    : (itinerary.days[0]?.dayNumber ?? 1);
+
   const nextDays = itinerary.days.map((day) => {
-    if (day.dayNumber !== dayNumber) return day;
+    if (day.dayNumber !== resolvedDayNumber) return day;
     const newStop: ItineraryStop = {
-      stopId: `${dayNumber}-${place.id}-${Date.now()}`,
+      stopId: `${resolvedDayNumber}-${place.id}-${Date.now()}`,
       place,
       slot: place.bestTimeOfDay,
     };
@@ -898,7 +903,7 @@ export function moveStopWithinDay(
       ...day,
       stops: reordered.map((s, idx) => ({
         ...s,
-        slot: getSlotForIndex(idx),
+        slot: getSlotForSequence(idx, reordered.length, s.place),
       })),
     };
   });
@@ -982,6 +987,8 @@ const INDOOR_RAIN_PLACE_IDS = new Set<string>([
 
 const SHELTERED_RAIN_PLACE_IDS = new Set<string>([
   'angra-do-heroismo',
+  'praia-da-vitoria',
+  'forte-sao-sebastiao',
   'imperio-da-caridade',
   'imperio-sao-sebastiao',
   'porto-sao-mateus',
@@ -1015,6 +1022,7 @@ export interface RainPlanBReplacement {
   fromPlace: TerceiraPlace;
   toPlace: TerceiraPlace;
   reason: 'rain' | 'fog' | 'closed';
+  alternativeOptions: TerceiraPlace[];
 }
 
 export interface RainPlanBPreview {
@@ -1109,68 +1117,82 @@ export function buildRainyDayPlanBPreview(
   const maxBudgetEur = itinerary.preferences.maxTotalBudgetEur;
   const remainingPool = [...candidatesPool];
 
+  const scoreCandidateForStop = (
+    candidate: TerceiraPlace,
+    stop: ItineraryStop,
+    anchorPoint: { lat: number; lng: number },
+    remainingBudget: number
+  ): number => {
+    const suit = getPlaceRainSuitability(candidate);
+    let s = 0;
+
+    if (isRainy) {
+      s += suit === 'indoor' ? 140 : 45;
+    } else {
+      if (suit === 'indoor') s += 40;
+      else if (suit === 'sheltered') s += 30;
+      else if (candidate.placeType === 'viewpoints') s += 35;
+    }
+
+    if (itinerary.preferences.interests.includes(candidate.category)) {
+      s += 28;
+    }
+    for (const sec of candidate.secondaryCategories) {
+      if (itinerary.preferences.interests.includes(sec)) {
+        s += 10;
+      }
+    }
+
+    if (maxBudgetEur === 0) {
+      s += candidate.estimatedCostEur === 0 ? 120 : -400;
+    } else if (candidate.estimatedCostEur === 0) {
+      s += remainingBudget < 10 ? 35 : 14;
+    } else if (candidate.estimatedCostEur <= remainingBudget) {
+      s += 16;
+    } else {
+      s -= 140;
+    }
+
+    const distKm = calculateDistanceKm(anchorPoint, getPlaceCoordinates(candidate));
+    s += computeProximityScore(distKm);
+    if (candidate.zone === stop.place.zone) {
+      s += 12;
+    }
+    return s;
+  };
+
   for (const { stop, reason } of stopsToReplace) {
     const anchorPoint =
       chosenPlaces.length > 0 ? getCentroid(chosenPlaces) : getPlaceCoordinates(stop.place);
     const remainingBudget = Math.max(0, maxBudgetEur - otherDaysCostEur - runningDayCostEur);
 
-    let bestIdx = -1;
-    let bestScore = -Infinity;
+    const ranked = remainingPool
+      .map((candidate, index) => ({
+        candidate,
+        index,
+        score: scoreCandidateForStop(candidate, stop, anchorPoint, remainingBudget),
+      }))
+      .sort((a, b) => b.score - a.score);
 
-    for (let i = 0; i < remainingPool.length; i++) {
-      const candidate = remainingPool[i];
-      const suit = getPlaceRainSuitability(candidate);
-      let s = 0;
-
-      if (isRainy) {
-        s += suit === 'indoor' ? 140 : 45;
-      } else {
-        if (suit === 'indoor') s += 40;
-        else if (suit === 'sheltered') s += 30;
-        else if (candidate.placeType === 'viewpoints') s += 35;
-      }
-
-      if (itinerary.preferences.interests.includes(candidate.category)) {
-        s += 28;
-      }
-      for (const sec of candidate.secondaryCategories) {
-        if (itinerary.preferences.interests.includes(sec)) {
-          s += 10;
-        }
-      }
-
-      if (maxBudgetEur === 0) {
-        s += candidate.estimatedCostEur === 0 ? 120 : -400;
-      } else if (candidate.estimatedCostEur === 0) {
-        s += remainingBudget < 10 ? 35 : 14;
-      } else if (candidate.estimatedCostEur <= remainingBudget) {
-        s += 16;
-      } else {
-        s -= 140;
-      }
-
-      const distKm = calculateDistanceKm(anchorPoint, getPlaceCoordinates(candidate));
-      s += computeProximityScore(distKm);
-      if (candidate.zone === stop.place.zone) {
-        s += 12;
-      }
-
-      if (s > bestScore) {
-        bestScore = s;
-        bestIdx = i;
-      }
-    }
-
-    if (bestIdx >= 0) {
-      const [picked] = remainingPool.splice(bestIdx, 1);
+    if (ranked.length > 0) {
+      const bestEntry = ranked[0];
+      const [picked] = remainingPool.splice(bestEntry.index, 1);
       usedIds.add(picked.id);
       chosenPlaces.push(picked);
       runningDayCostEur += picked.estimatedCostEur;
+
+      // Provide up to 4 alternative sheltered options for user customization
+      const alternativeOptions = ranked
+        .slice(1)
+        .map((r) => r.candidate)
+        .slice(0, 4);
+
       replacements.push({
         stopId: stop.stopId,
         fromPlace: stop.place,
         toPlace: picked,
         reason,
+        alternativeOptions,
       });
     } else {
       unreplacedPlaces.push(stop.place);
@@ -1210,6 +1232,92 @@ export function buildRainyDayPlanBPreview(
   };
 }
 
+export function buildCustomizedPlanBDay(
+  itinerary: GeneratedItinerary,
+  dayNumber: number,
+  selectedReplacements: Record<string, TerceiraPlace | null>
+): ItineraryDay | null {
+  const targetDay = itinerary.days.find((d) => d.dayNumber === dayNumber);
+  if (!targetDay) return null;
+
+  const usedOtherIds = new Set<string>();
+  for (const d of itinerary.days) {
+    if (d.dayNumber === dayNumber) continue;
+    for (const s of d.stops) {
+      usedOtherIds.add(s.place.id);
+    }
+  }
+
+  const chosenPlaces: TerceiraPlace[] = [];
+  const chosenIds = new Set<string>();
+
+  for (const stop of targetDay.stops) {
+    const override = selectedReplacements[stop.stopId];
+    const candidate =
+      override && !usedOtherIds.has(override.id) && !chosenIds.has(override.id)
+        ? override
+        : stop.place;
+    if (!chosenIds.has(candidate.id)) {
+      chosenIds.add(candidate.id);
+      chosenPlaces.push(candidate);
+    }
+  }
+
+  const orderedPlaces = orderPlacesByShortestPath(chosenPlaces);
+  const newStops: ItineraryStop[] = orderedPlaces.map((place, idx) => ({
+    stopId: `${dayNumber}-${place.id}-planb-${idx}`,
+    place,
+    slot: getSlotForSequence(idx, orderedPlaces.length, place),
+  }));
+
+  const trialDays = itinerary.days.map((d) =>
+    d.dayNumber === dayNumber ? { ...d, stops: newStops } : d
+  );
+  const trialMetrics = recalculateItineraryMetrics(
+    trialDays,
+    itinerary.preferences.maxTotalBudgetEur
+  );
+  return trialMetrics.days.find((d) => d.dayNumber === dayNumber) ?? null;
+}
+
+export function buildBatchRainPlanBUpdates(
+  itinerary: GeneratedItinerary,
+  dayConditions: Record<number, { isRainy: boolean; mountainFogRisk: boolean }>,
+  placesCatalog: TerceiraPlace[] = TERCEIRA_PLACES
+): {
+  updatedDays: ItineraryDay[];
+  originalDayBackups: Record<number, ItineraryDay>;
+  totalReplacements: number;
+} {
+  let rollingItinerary = itinerary;
+  const updatedDays: ItineraryDay[] = [];
+  const originalDayBackups: Record<number, ItineraryDay> = {};
+  let totalReplacements = 0;
+
+  for (const day of itinerary.days) {
+    const cond = dayConditions[day.dayNumber];
+    if (!cond || (!cond.isRainy && !cond.mountainFogRisk)) continue;
+    const preview = buildRainyDayPlanBPreview(
+      rollingItinerary,
+      day.dayNumber,
+      cond,
+      placesCatalog
+    );
+    if (preview && preview.replacements.length > 0) {
+      originalDayBackups[day.dayNumber] = day;
+      updatedDays.push(preview.updatedDay);
+      totalReplacements += preview.replacements.length;
+      rollingItinerary = applyDayUpdateToItinerary(rollingItinerary, preview.updatedDay);
+    }
+  }
+
+  return {
+    updatedDays,
+    originalDayBackups,
+    totalReplacements,
+  };
+}
+
 export function applyDayUpdateToItinerary(
   itinerary: GeneratedItinerary,
   updatedDay: ItineraryDay
@@ -1242,3 +1350,4 @@ export function applyDayUpdateToItinerary(
     ...metrics,
   };
 }
+

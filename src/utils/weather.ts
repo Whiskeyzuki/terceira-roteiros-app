@@ -1,4 +1,4 @@
-import type { AppLanguage } from './settings';
+import type { AppLanguage } from './settings.ts';
 
 export type WeatherConditionKind =
   | 'clear'
@@ -8,6 +8,17 @@ export type WeatherConditionKind =
   | 'drizzle'
   | 'rain'
   | 'storm';
+
+export interface IpmaDayForecast {
+  date: string;
+  tMinC: number;
+  tMaxC: number;
+  precipitaProb: number;
+  windDirection: string;
+  weatherTypeId: number;
+  descriptionPt: string;
+  descriptionEn: string;
+}
 
 export interface WeatherDayForecast {
   date: string;
@@ -24,10 +35,13 @@ export interface WeatherDayForecast {
   isRainy: boolean;
   sunrise: string;
   sunset: string;
+  ipma?: IpmaDayForecast;
 }
 
 export interface TerceiraWeatherPayload {
   updatedAt: string;
+  ipmaUpdatedAt?: string;
+  sources?: string[];
   timezone: string;
   current: {
     temperatureC: number;
@@ -47,8 +61,57 @@ export interface TerceiraWeatherPayload {
   cached?: boolean;
 }
 
-export const ANGRA_WEATHER_COORDS = { lat: 38.6558, lng: -27.2179 };
-export const SERRA_WEATHER_COORDS = { lat: 38.7297, lng: -27.3187 };
+export const IPMA_TERCEIRA_FORECAST_PAGE =
+  'https://www.ipma.pt/pt/otempo/prev.localidade.hora/#A%C3%A7ores&Angra%20do%20Hero%C3%ADsmo';
+
+export const SPOTAZORES_TERCEIRA_URL = 'https://www.spotazores.com/';
+
+export interface SpotAzoresCamLink {
+  id: string;
+  labelPt: string;
+  labelEn: string;
+  zoneHintPt: string;
+  zoneHintEn: string;
+  url: string;
+}
+
+export const TERCEIRA_SPOTAZORES_CAMS: SpotAzoresCamLink[] = [
+  {
+    id: 'angra',
+    labelPt: 'Angra do Heroísmo',
+    labelEn: 'Angra do Heroísmo',
+    zoneHintPt: 'Costa Sul & Baía',
+    zoneHintEn: 'South Coast & Bay',
+    url: 'https://www.spotazores.com/',
+  },
+  {
+    id: 'praia',
+    labelPt: 'Praia da Vitória',
+    labelEn: 'Praia da Vitória',
+    zoneHintPt: 'Baía & Costa Este',
+    zoneHintEn: 'Bay & East Coast',
+    url: 'https://www.spotazores.com/',
+  },
+  {
+    id: 'serra-cume',
+    labelPt: 'Serra do Cume / Interior',
+    labelEn: 'Serra do Cume / Highlands',
+    zoneHintPt: 'Verificar nevoeiro em altitude',
+    zoneHintEn: 'Check mountain fog & clouds',
+    url: 'https://www.spotazores.com/',
+  },
+  {
+    id: 'biscoitos',
+    labelPt: 'Biscoitos / Costa Norte',
+    labelEn: 'Biscoitos / North Coast',
+    zoneHintPt: 'Estado do mar & piscinas',
+    zoneHintEn: 'Sea conditions & rock pools',
+    url: 'https://www.spotazores.com/',
+  },
+];
+
+export const ANGRA_WEATHER_COORDS = { lat: 38.6559, lng: -27.2186 };
+export const SERRA_WEATHER_COORDS = { lat: 38.7297, lng: -27.3185 };
 
 export function buildOpenMeteoForecastUrl(
   lat: number,
@@ -269,7 +332,147 @@ export async function fetchOpenMeteoTerceiraWeather(
   if (!payload) {
     throw new Error('Open-Meteo weather data unavailable');
   }
-  return payload;
+  return {
+    ...payload,
+    sources: ['Open-Meteo'],
+  };
+}
+
+interface RawIpmaForecastEntry {
+  forecastDate?: string;
+  tMin?: string | number;
+  tMax?: string | number;
+  precipitaProb?: string | number;
+  predWindDir?: string;
+  idWeatherType?: number;
+}
+
+interface RawIpmaForecastResponse {
+  dataUpdate?: string;
+  data?: RawIpmaForecastEntry[];
+}
+
+interface RawIpmaWeatherTypesResponse {
+  data?: Array<{
+    idWeatherType?: number;
+    descWeatherTypePT?: string;
+    descWeatherTypeEN?: string;
+  }>;
+}
+
+let ipmaWeatherTypesCache: { map: Record<number, { pt: string; en: string }>; expiresAt: number } | null = null;
+
+export function mergeIpmaIntoWeatherPayload(
+  payload: TerceiraWeatherPayload,
+  ipmaForecastRaw: unknown,
+  ipmaTypesMap: Record<number, { pt: string; en: string }> = {}
+): TerceiraWeatherPayload {
+  if (!ipmaForecastRaw || typeof ipmaForecastRaw !== 'object') {
+    return payload;
+  }
+  const raw = ipmaForecastRaw as RawIpmaForecastResponse;
+  const entries = Array.isArray(raw.data) ? raw.data : [];
+  if (entries.length === 0) {
+    return payload;
+  }
+
+  const byDate: Record<string, IpmaDayForecast> = {};
+  for (const item of entries) {
+    const date = typeof item.forecastDate === 'string' ? item.forecastDate.slice(0, 10) : '';
+    if (!date) continue;
+    const tMinNum = Number(item.tMin);
+    const tMaxNum = Number(item.tMax);
+    const probNum = Number(item.precipitaProb);
+    const typeId = typeof item.idWeatherType === 'number' ? item.idWeatherType : 0;
+    const typeMeta = ipmaTypesMap[typeId];
+    byDate[date] = {
+      date,
+      tMinC: Number.isFinite(tMinNum) ? Math.round(tMinNum) : 14,
+      tMaxC: Number.isFinite(tMaxNum) ? Math.round(tMaxNum) : 19,
+      precipitaProb: Number.isFinite(probNum) ? Math.round(probNum) : 0,
+      windDirection: typeof item.predWindDir === 'string' ? item.predWindDir.trim() : '',
+      weatherTypeId: typeId,
+      descriptionPt: typeMeta?.pt?.trim() || '',
+      descriptionEn: typeMeta?.en?.trim() || '',
+    };
+  }
+
+  let matchedAny = false;
+  const daily = payload.daily.map((day) => {
+    const ipma = byDate[day.date];
+    if (!ipma) return day;
+    matchedAny = true;
+    return { ...day, ipma };
+  });
+
+  if (!matchedAny) {
+    return payload;
+  }
+
+  const existingSources = Array.isArray(payload.sources) ? payload.sources : ['Open-Meteo'];
+  const sources = existingSources.includes('IPMA') ? existingSources : ['IPMA', ...existingSources];
+
+  return {
+    ...payload,
+    ipmaUpdatedAt: typeof raw.dataUpdate === 'string' ? raw.dataUpdate : undefined,
+    sources,
+    daily,
+  };
+}
+
+export async function fetchCombinedTerceiraWeather(
+  forecastDays = 10,
+  signal?: AbortSignal
+): Promise<TerceiraWeatherPayload> {
+  const ipmaUrl = 'https://api.ipma.pt/open-data/forecast/meteorology/cities/daily/3430100.json';
+  const ipmaTypesUrl = 'https://api.ipma.pt/open-data/weather-type-classe.json';
+
+  const shouldFetchTypes =
+    !ipmaWeatherTypesCache || ipmaWeatherTypesCache.expiresAt <= Date.now();
+
+  const [openMeteoResult, ipmaResult, ipmaTypesResult] = await Promise.allSettled([
+    fetchOpenMeteoTerceiraWeather(forecastDays, signal),
+    fetch(ipmaUrl, {
+      headers: { 'User-Agent': 'TerceiraRoteiros/1.0' },
+      signal: signal ?? AbortSignal.timeout(4500),
+    }).then((r) => (r.ok ? r.json() : null)),
+    shouldFetchTypes
+      ? fetch(ipmaTypesUrl, {
+          headers: { 'User-Agent': 'TerceiraRoteiros/1.0' },
+          signal: signal ?? AbortSignal.timeout(4500),
+        }).then((r) => (r.ok ? r.json() : null))
+      : Promise.resolve(null),
+  ]);
+
+  if (openMeteoResult.status !== 'fulfilled') {
+    throw openMeteoResult.reason;
+  }
+
+  if (ipmaTypesResult.status === 'fulfilled' && ipmaTypesResult.value) {
+    const rawTypes = ipmaTypesResult.value as RawIpmaWeatherTypesResponse;
+    const dict: Record<number, { pt: string; en: string }> = {};
+    for (const entry of rawTypes.data ?? []) {
+      if (typeof entry.idWeatherType === 'number') {
+        dict[entry.idWeatherType] = {
+          pt: entry.descWeatherTypePT ?? '',
+          en: entry.descWeatherTypeEN ?? '',
+        };
+      }
+    }
+    if (Object.keys(dict).length > 0) {
+      ipmaWeatherTypesCache = {
+        map: dict,
+        expiresAt: Date.now() + 24 * 60 * 60 * 1000,
+      };
+    }
+  }
+
+  const ipmaJson = ipmaResult.status === 'fulfilled' ? ipmaResult.value : null;
+  return mergeIpmaIntoWeatherPayload(
+    openMeteoResult.value,
+    ipmaJson,
+    ipmaWeatherTypesCache?.map ?? {}
+  );
 }
 
 const CLIENT_WEATHER_CACHE_TTL_MS = 15 * 60 * 1000;
